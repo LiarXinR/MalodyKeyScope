@@ -1,0 +1,17 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="app.keyscope.rhythm" android:versionCode="28" android:versionName="1.0.0-preview">
+    <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="35"/>
+    <queries><package android:name="me.mugzone.emiria"/></queries>
+    <application android:label="@string/app_name" android:description="@string/description"
+        android:allowBackup="false" android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher" android:theme="@style/KeyScope">
+        <receiver android:name=".SettingsReceiver" android:exported="true"/>
+        <activity android:name=".Preview" android:exported="true"
+            android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

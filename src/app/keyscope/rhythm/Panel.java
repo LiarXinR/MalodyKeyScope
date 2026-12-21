@@ -1,0 +1,839 @@
+package app.keyscope.rhythm;
+
+import android.app.*;
+import android.graphics.*;
+import android.graphics.drawable.GradientDrawable;
+import android.os.SystemClock;
+import android.text.*;
+import android.view.*;
+import android.widget.*;
+import java.io.*;
+import java.util.*;
+import static android.view.ViewGroup.LayoutParams.*;
+
+final class Panel {
+    static final int WHITE=Appearance.INK, MUTED=Appearance.SECONDARY, CYAN=Appearance.MINT, BG=0xf9131d2a;
+    static final int[] COLORS={Appearance.GOLD,CYAN,0xffb8abfc,0xff84b7ed};
+    final HistoryLink history;
+    final Activity a;
+    final boolean game;
+    final Library library;
+    SceneWatch sceneWatch;
+    final UnityScene live;
+    final LiveHud hud;
+    private final WindowPlacement cardPlacement;
+    private CardState.Scene activeScene=CardState.Scene.OTHER;
+    boolean showHud(int scene){
+        return (scene==2 || scene==6) && options.hud(scene==6);
+    }
+    final TextView sourceStatus;
+    AlertDialog picker;
+    final FrameLayout root;
+    final LinearLayout card,body;
+    final TextView info,badge;
+    final ScrollView scroll;
+    final float density;
+    Chart chart;
+    private ReplayStore.Analysis summaryItem;
+    private volatile int odRequest;
+    private final java.util.concurrent.ExecutorService judges=Library.background("InsightOD");
+    String label;
+    int rate=100;
+    private int gameHundredths;
+    private boolean manualRate;
+    private volatile Options options=new Options(null,Options.DEFAULTS);
+    private int model=options.slots[0];
+    int configToken;
+    private boolean running;
+    private TextView menuCaption;
+    double speed() {
+        return game && !manualRate?(gameHundredths!=0?Math.abs(gameHundredths)/100.:1.):rate/100.;
+    }
+    void gameRate(int code) {
+        if(closed || code==gameHundredths) return;
+        gameHundredths=code;
+        if(manualRate || summaryItem!=null) return;
+        if(chart!=null) show(chart,label);
+        else library.rateChanged();
+    }
+    void menuHeader(int count,boolean stars,boolean descending,boolean computing,double speed) {
+        message("候选谱面  ·  "+count+" 张","");
+        LinearLayout row=stack(true);
+        TextView nps=button("按 NPS 排序",v->library.sortBy(false));
+        Appearance.button(nps,!stars);cell(row,nps,34);
+        cell(row,button(descending?"↓  降序":"↑  升序",v->library.reverse()),34);
+        body.addView(row);
+        modelRow(()->library.sortBy(true));
+        menuCaption=text("",11,MUTED,false);
+        body.addView(menuCaption);
+        menuByModel=stars;menuCaption(speed,computing);
+    }
+    private boolean menuByModel;
+    void menuReady(double speed) {menuCaption(speed,false);}
+    private void menuCaption(double speed,boolean busy) {
+        String name=Rating.MODELS[model];
+        if(menuCaption!=null) menuCaption.setText(fmt("%s   ·   %.2f×   ·   %s",
+            menuByModel?(model==0?"按 Sunny 星数":"按 "+name+" 段位"):"按原速 NPS",speed,
+            busy?"计算中…":"点选查看详情"));
+    }
+    private final java.util.concurrent.ExecutorService ratings=Library.background("InsightRatings");
+    private final java.util.concurrent.ExecutorService sections=Library.background("InsightSections");
+    private volatile int ratingRequest;
+    final CardState state=new CardState();
+    boolean closed;
+    long corner=-1000,pressed;
+    float initialX,initialY,downX,downY;
+    boolean dragged;
+    int dp(int n) {return Math.round(n*density);}
+    static String fmt(String f,Object...args){return String.format(Locale.ROOT,f,args);}
+    GradientDrawable round(int color,int r) {
+        GradientDrawable bg=new GradientDrawable();
+        bg.setColor(color);bg.setCornerRadius(dp(r));return bg;
+    }
+    LinearLayout stack(boolean horizontal) {
+        LinearLayout l=new LinearLayout(a);
+        l.setOrientation(horizontal?LinearLayout.HORIZONTAL:LinearLayout.VERTICAL);
+        l.setGravity(Gravity.CENTER_VERTICAL);
+        return l;
+    }
+    TextView text(String s,int size,int color,boolean bold) {
+        TextView v=new TextView(a);
+        v.setIncludeFontPadding(false);v.setText(s); v.setTextSize(size);v.setTextColor(color);
+        v.setTypeface(Typeface.create("sans-serif",bold?Typeface.BOLD:Typeface.NORMAL));
+        v.setSingleLine();v.setEllipsize(TextUtils.TruncateAt.END);
+        v.setPadding(0,dp(2),0,dp(2));
+        return v;
+    }
+    TextView button(String title,View.OnClickListener click) {
+        TextView v=text(title,13,CYAN,true);
+        v.setGravity(Gravity.CENTER);
+        v.setPadding(dp(8),0,dp(8),0);
+        Appearance.button(v,false); v.setOnClickListener(click);
+        return v;
+    }
+    void cell(LinearLayout row,View v,int height) {
+        LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,dp(height),1);
+        p.setMargins(dp(2),dp(3),dp(2),dp(3)); row.addView(v,p);
+    }
+    Panel(Activity a,boolean game) {
+        this.a=a; this.game=game; density=a.getResources().getDisplayMetrics().density;
+        library=game?new Library(this,a.getExternalFilesDir(null)):null;
+        history=game?new HistoryLink(this):null;
+        live=game?new UnityScene(this):null;
+        root=new FrameLayout(a) {
+            // Only the card and badge handle touches. Selecting a song, changing
+            // difficulty, or dismissing a game dialog must not hide either.
+            @Override public boolean dispatchTouchEvent(MotionEvent e) {
+                if(!game || state.visible()!=CardState.ViewMode.HIDDEN) return super.dispatchTouchEvent(e);
+                if(state.playing()) return super.dispatchTouchEvent(e);
+                if(e.getActionMasked()!=MotionEvent.ACTION_DOWN) return false;
+                if(e.getX()<dp(58) && e.getY()<dp(78)) {
+                    long now=SystemClock.uptimeMillis();
+                    if(now-corner<410) {corner=-1000; open();}
+                    else corner=now;
+                } else corner=-1000;
+                return false;
+            }
+            @Override protected void onSizeChanged(int w,int h,int ow,int oh) {
+                super.onSizeChanged(w,h,ow,oh);
+                post(()->fit(ow==0));
+            }
+        };
+        root.setClickable(false);
+        root.setClipChildren(false);
+        root.setClipToPadding(false);
+        card=stack(false);card.setPadding(dp(13),dp(10),dp(13),dp(11));
+        GradientDrawable surface=Appearance.shape(card,BG,0xff3a5164,18);
+        card.setBackground(surface);card.setClickable(true);card.setElevation(dp(5));
+        LinearLayout top=stack(true);
+        top.addView(new Appearance.Mark(a),new LinearLayout.LayoutParams(dp(22),dp(22)));
+        TextView title=text("  谱面分析",14,WHITE,true);
+        title.setGravity(Gravity.CENTER_VERTICAL);
+        cardPlacement=new WindowPlacement(this,card,false);
+        cardPlacement.bind(title,false,game?()->tools(title):null);
+        top.addView(title,new LinearLayout.LayoutParams(0,dp(36),1));
+        TextView size=text("↘",13,CYAN,true);size.setGravity(Gravity.CENTER);
+        size.setContentDescription("拖动缩放卡片，50% 至 140%");
+        cardPlacement.bind(size,true,null);
+        top.addView(size,new LinearLayout.LayoutParams(dp(44),dp(36)));
+        if(game) {
+            top.addView(button("收起",v->choose(CardState.ViewMode.BADGE)),new LinearLayout.LayoutParams(dp(54),dp(35)));
+            LinearLayout.LayoutParams hide=new LinearLayout.LayoutParams(dp(54),dp(35));hide.leftMargin=dp(5);
+            top.addView(button("隐藏",v->choose(CardState.ViewMode.HIDDEN)),hide);
+        }
+        card.addView(top);
+        scroll=new ScrollView(a);body=stack(false);
+        scroll.setVerticalScrollBarEnabled(false);
+        body.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{
+            if(chart!=null && b-t!=ob-ot) requestFit();
+        });
+        scroll.addView(body,new ScrollView.LayoutParams(MATCH_PARENT,WRAP_CONTENT));
+        card.addView(scroll,new LinearLayout.LayoutParams(MATCH_PARENT,0,1));
+        info=text(game?"正在检查本地谱面":"本地预览  ·  无需启动游戏",11,MUTED,false);
+        card.addView(info);
+        if(!game) {
+            LinearLayout actions=stack(true);
+            cell(actions,button("打开 .mc / .osu",v->((Preview)a).choose()),42);
+            cell(actions,button("示例谱面",v->((Preview)a).sample()),42);
+            card.addView(actions);
+        }
+        sourceStatus=text("正在连接游戏…",11,MUTED,false);
+        if(game) card.addView(sourceStatus);
+        root.addView(card,new FrameLayout.LayoutParams(dp(310),dp(435)));
+        badge=button("谱面分析",v->open());
+        badge.setTextColor(Appearance.INSET); Appearance.interactive(badge,CYAN,0,17);
+        badge.setOnTouchListener(this::drag);
+        root.addView(badge,new FrameLayout.LayoutParams(dp(80),dp(40)));
+        hud=game?new LiveHud(this):null;
+        card.setVisibility(View.GONE);
+        badge.setVisibility(game?View.VISIBLE:View.GONE);
+        message("等待选谱","进入歌曲详情或确认房间谱面后自动读取。");
+        if(game) {
+            root.setVisibility(View.INVISIBLE);
+            ((ViewGroup)a.getWindow().getDecorView()).addView(root,new ViewGroup.LayoutParams(MATCH_PARENT,MATCH_PARENT));
+        } else {
+            options=SettingsReceiver.read(a);model=options.slots[0];
+            android.os.Bundle layout=new android.os.Bundle();
+            for(String key:SettingsReceiver.LAYOUT) layout.putInt(key,SettingsReceiver.prefs(a).getInt(key,-1));
+            restoreLayout(layout);
+            a.setContentView(root);open();
+        }
+    }
+    private int savedModel=-1;
+    void restoreSort(android.os.Bundle b){
+        savedModel=b.getInt("candidateModel",-1);
+        library.restoreSort(b.getBoolean("candidateByModel"),b.getBoolean("candidateDesc"));
+    }
+    void saveSort(boolean byModel,boolean desc){
+        android.os.Bundle b=new android.os.Bundle();
+        b.putInt("candidateModel",model);
+        b.putBoolean("candidateByModel",byModel);b.putBoolean("candidateDesc",desc);
+        SettingsReceiver.publish(this,b);
+    }
+    void restoreLayout(android.os.Bundle b) {
+        cardPlacement.restore(b);if(hud!=null) hud.placement.restore(b);
+    }
+    private final Runnable refit=()->fit(false);
+    private void requestFit(){
+        root.removeCallbacks(refit);root.post(refit);
+    }
+    void fit(boolean start) {
+        if(closed || root.getWidth()==0 || root.getHeight()==0) return;
+        int w=dp(game?348:386);
+        int h=dp(454); // Scrollable menus only. Analysis and results use their measured height.
+        if(w<=0 || h<=0) return;
+        cardPlacement.fit(w,h);
+        if(hud!=null) hud.fit();
+        FrameLayout.LayoutParams b=(FrameLayout.LayoutParams)badge.getLayoutParams();
+        clamp(badge,start?dp(16):b.leftMargin,start?dp(60):b.topMargin);
+    }
+    void clamp(View v,float x,float y) {
+        // Move the actual layout bounds. Some Unity windows keep the original
+        // ScrollView clip/damage region when only translationX/Y changes.
+        FrameLayout.LayoutParams p=(FrameLayout.LayoutParams)v.getLayoutParams();
+        p.gravity=Gravity.TOP|Gravity.LEFT;
+        p.leftMargin=Math.max(0,Math.min(root.getWidth()-p.width,Math.round(x)));
+        p.topMargin=Math.max(0,Math.min(root.getHeight()-p.height,Math.round(y)));
+        v.setLayoutParams(p);
+        root.invalidate();
+    }
+    boolean drag(View v,MotionEvent e) {
+        View target=v==badge?badge:card;
+        switch(e.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                pressed=e.getEventTime();
+                FrameLayout.LayoutParams p=(FrameLayout.LayoutParams)target.getLayoutParams();
+                initialX=p.leftMargin;initialY=p.topMargin;
+                downX=e.getRawX();downY=e.getRawY();dragged=false;break;
+            case MotionEvent.ACTION_MOVE:
+                float dx=e.getRawX()-downX,dy=e.getRawY()-downY;
+                if(Math.hypot(dx,dy)>dp(6)) dragged=true;
+                if(dragged) clamp(target,initialX+dx,initialY+dy);
+                break;
+            case MotionEvent.ACTION_UP:
+                if(!dragged && e.getEventTime()-pressed>=ViewConfiguration.getLongPressTimeout()) tools(v);
+                else if(!dragged) v.performClick();
+                break;
+        }
+        return true;
+    }
+    void resume() {
+        if(closed) return;
+        int token=++configToken;
+        SettingsReceiver.request(this,token);
+        root.postDelayed(()->{if(!running && token==configToken) configFallback(token);},1500);
+    }
+    void configFallback(int token) {
+        if(closed || token!=configToken || running) return;
+        android.util.Log.w("InsightCard","Display settings unavailable, using last configuration");
+        configure(token,options);
+    }
+    void configure(int token,Options next) {
+        if(closed || token!=configToken) return;
+        model=savedModel>=0 && savedModel<Rating.MODELS.length?savedModel:next.selected(options,model);
+        savedModel=-1;
+        options=next;
+        boolean enabled=next.has(Options.ENABLED);
+        if(!enabled) hud.stop();
+        android.util.Log.i("InsightCard","Display settings "+next.order()+" flags "+next.flags);
+        root.setVisibility(enabled?View.VISIBLE:View.INVISIBLE);
+        if(!enabled) {
+            if(running) pause();
+            configToken++;
+            return;
+        }
+        sourceStatus.setVisibility(options.has(Options.DETAILS)?View.VISIBLE:View.GONE);
+        info.setVisibility(options.has(Options.DETAILS)?View.VISIBLE:View.GONE);
+        fit(false);
+        if(!running) {
+            running=true;
+            live.resume();
+            library.resume();
+        } else if(state.playing()) updateHud();
+        else if(chart!=null && summaryItem==null) show(chart,label);
+    }
+    private int lastReport;
+    private void report(int code){
+        if(code==0 || (code==lastReport && code!=GameSupport.MATCHED)) return;
+        lastReport=code;
+        android.os.Bundle data=new android.os.Bundle();
+        data.putInt("readerStatus",code);
+        SettingsReceiver.publish(this,data);
+    }
+    void sceneSource(boolean connected,String reason) {
+        if(closed) return;
+        if(connected) {
+            if(lastReport==0 || lastReport==GameSupport.NO_READER) report(GameSupport.CONNECTED);
+            if(sceneWatch!=null) {sceneWatch.close();sceneWatch=null;}
+            sourceStatus.setText("已连接游戏 · 等待选谱");
+            sourceStatus.setTextColor(CYAN);
+        } else {
+            report(GameSupport.NO_READER);
+            sourceStatus.setText("无法读取游戏场景 · "+reason);
+            sourceStatus.setTextColor(COLORS[0]);
+            File files=a.getExternalFilesDir(null);
+            if(sceneWatch==null && files!=null) sceneWatch=new SceneWatch(this,files);
+        }
+    }
+    void selectionStatus(String status,String detail) {
+        if(!closed && sceneWatch==null){
+            report(GameSupport.selection(status));
+            sourceStatus.setText("已连接游戏 · "+detail);
+        }
+    }
+    void pause() {
+        odRequest++;
+        configToken++;
+        if(!running) return;
+        running=false;
+        activeScene=CardState.Scene.OTHER;
+        hud.stop();live.pause();history.pause();library.stop();
+        if(sceneWatch!=null) {sceneWatch.close();sceneWatch=null;}
+    }
+    void close() {
+        if(closed) return;
+        closed=true;
+        ratingRequest++;
+        ratings.shutdownNow();sections.shutdownNow();
+        odRequest++;judges.shutdownNow();
+        if(live!=null) live.pause();
+        if(picker!=null) picker.dismiss();
+        if(sceneWatch!=null) sceneWatch.close();
+        if(game) {hud.stop();history.close();library.close();}
+        if(root.getParent() instanceof ViewGroup) ((ViewGroup)root.getParent()).removeView(root);
+    }
+    void open() {choose(CardState.ViewMode.CARD);}
+    void choose(CardState.ViewMode mode) {
+        state.select(mode);
+        renderMode();
+    }
+    private void updateHud(){
+        boolean replay=activeScene==CardState.Scene.REPLAY;
+        if((activeScene==CardState.Scene.PLAY || replay) && options.hud(replay))
+            hud.start(lastWhole,model,windowLn(),replay);
+        else hud.stop();
+    }
+    void onScene(CardState.Scene scene) {
+        if(closed) return;
+        library.scene(scene);
+        history.scene(scene);
+        activeScene=scene;
+        updateHud();
+        if(scene==CardState.Scene.OTHER) return;
+        // Song also hosts the main menu jukebox. Wait for visible details.
+        applyScene(scene==CardState.Scene.SELECTION?CardState.Scene.HOME:scene);
+    }
+    void detailClosed() {applyScene(CardState.Scene.HOME);}
+    void detailShown() {applyScene(CardState.Scene.SELECTION);}
+    private void applyScene(CardState.Scene scene) {
+        CardState.ViewMode before=state.visible();
+        boolean wasPlaying=state.playing();
+        state.scene(scene);
+        if(state.playing() && picker!=null) picker.dismiss();
+        if(wasPlaying!=state.playing() || before!=state.visible()) renderMode();
+    }
+    void renderMode() {
+        corner=-1000;
+        CardState.ViewMode mode=state.visible();
+        badge.setVisibility(mode==CardState.ViewMode.BADGE?View.VISIBLE:View.GONE);
+        card.setVisibility(mode==CardState.ViewMode.CARD?View.VISIBLE:View.GONE);
+        root.invalidate();
+    }
+    void status(String s) { info.setText(s); }
+    private SeekBar resultSlider;
+    private Switch resultTails;
+    private boolean syncing;
+    private Runnable updateJudge;
+    void syncJudge(int od,boolean tail){
+        if(summaryItem==null || updateJudge==null) return;
+        syncing=true;resultSlider.setProgress(od);resultTails.setChecked(tail);syncing=false;
+        updateJudge.run();
+    }
+    void summary(ReplayStore.Analysis item,Rejudge initial,int od,boolean tails,boolean historical) {
+        Chart c=item.c;
+        double speed=item.r.rate;
+        message(c.title.isEmpty()?"未命名谱面":c.title,"");
+        summaryItem=item;chart=c;graph=null;section=null;wholeCurve=null;
+        body.addView(text((historical?"成绩回放":"本局成绩")+"   /   "+c.keys+"K   ·   "+c.version,12,CYAN,true));
+        rating(c,speed);
+        body.addView(text(fmt("BPM  %s    ·    LN %.1f%%    ·    %d 音符",bpm(c,speed),100.*c.holds/c.notes,c.notes),13,WHITE,true));
+        if(options.has(Options.PATTERNS)) body.addView(patternBox);
+        LinearLayout controls=stack(true);
+        TextView target=text("",14,CYAN,true);
+        controls.addView(target,new LinearLayout.LayoutParams(0,dp(36),1));
+        Switch tail=new Switch(a);Appearance.tint(tail);
+        tail.setText("长条尾判");tail.setTextSize(13);tail.setTextColor(WHITE);tail.setChecked(tails);
+        controls.addView(tail,new LinearLayout.LayoutParams(WRAP_CONTENT,dp(36)));
+        body.addView(controls);
+        SeekBar slider=new SeekBar(a);Appearance.tint(slider);slider.setMax(100);slider.setProgress(od);
+        body.addView(slider,new LinearLayout.LayoutParams(MATCH_PARENT,dp(38)));
+        TextView score=text("",18,Appearance.GOLD,true),counts=text("",12,WHITE,false);
+        counts.setSingleLine(false);counts.setLines(2);
+        body.addView(score);body.addView(counts);
+        body.addView(text("ScoreV1 换算 · 仅供参考"+(item.r.transformed()?" · 变换未核对":""),11,MUTED,false));
+        class Control implements SeekBar.OnSeekBarChangeListener {
+            void render(Rejudge result) {
+                score.setText(fmt("%,d    ACC %.4f%%",result.score,result.accuracy));
+                int[] n=result.counts;
+                counts.setText(fmt("MAX %d    300 %d    200 %d\n100 %d    50 %d    MISS %d",n[0],n[1],n[2],n[3],n[4],n[5]));
+            }
+            void update() {
+                int token=++odRequest,value=slider.getProgress();
+                boolean useTail=tail.isChecked();
+                target.setText(fmt("OD %.1f    ·    300 ±%d.5 ms",value/10.,64-Rejudge.windowStep(value)));
+                score.setText("正在换算成绩…");counts.setText("");
+                judges.execute(()->{
+                    if(token!=odRequest) return;
+                    try {
+                        Rejudge fresh=item.score(value,useTail);
+                        a.runOnUiThread(()->{if(!closed && token==odRequest && summaryItem==item) render(fresh);});
+                    } catch(IOException e) {
+                        a.runOnUiThread(()->{if(token==odRequest) score.setText("暂时无法按此设置换算");});
+                    }
+                });
+            }
+            public void onProgressChanged(SeekBar v,int n,boolean user){if(user){
+                update();v.removeCallbacks(save);v.postDelayed(save,160);
+            }}
+            final Runnable save=()->{if(!closed && summaryItem==item) history.judge(slider.getProgress(),tail.isChecked());};
+            public void onStartTrackingTouch(SeekBar v){}
+            public void onStopTrackingTouch(SeekBar v){v.removeCallbacks(save);save.run();}
+        }
+        Control control=new Control();
+        resultSlider=slider;resultTails=tail;updateJudge=control::update;
+        target.setText(fmt("OD %.1f    ·    300 ±%d.5 ms",od/10.,64-Rejudge.windowStep(od)));
+        control.render(initial);
+        tail.setOnCheckedChangeListener((v,on)->{
+            if(syncing) return;
+            history.judge(slider.getProgress(),on);control.update();
+        });
+        slider.setOnSeekBarChangeListener(control);
+        requestFit();
+    }
+    private static String bpm(Chart c,double speed) {
+        return c.low==0?"—":Math.abs(c.high-c.low)<.01?fmt("%.1f",c.low*speed):fmt("%.1f–%.1f",c.low*speed,c.high*speed);
+    }
+    void pending(){message("正在读取谱面","正在确认是否有多个难度…");}
+    TextView candidate(Difficulty d) {
+        TextView option=button(d.label(),v->library.load(d.file,true));
+        option.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
+        option.setSingleLine(false);
+        option.setMaxLines(3);option.setTextSize(12);
+        option.setLineSpacing(dp(3),1);option.setPadding(dp(12),0,dp(12),0);
+        Appearance.interactive(option,Appearance.INSET,0xff35495f,11);
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(MATCH_PARENT,dp(66));
+        lp.topMargin=dp(5);
+        body.addView(option,lp);requestFit();
+        return option;
+    }
+    void message(String title,String s) {
+        selectionJob++;graph=null;section=null;wholeCurve=null;
+        summaryItem=null;odRequest++;
+        ratingRequest++;
+        chart=null;
+        body.removeAllViews();
+        requestFit();scroll.scrollTo(0,0);
+        body.addView(text(title,18,WHITE,true));
+        if(!s.isEmpty()) {
+            TextView t=text(s,14,MUTED,false);t.setSingleLine(false);t.setMaxLines(5);body.addView(t);
+        }
+    }
+    void backButton() {
+        if(game && library.hasGroup())
+            body.addView(button("‹  返回难度列表",v->library.back()),new LinearLayout.LayoutParams(MATCH_PARENT,dp(33)));
+    }
+    private void rating(Chart c,double speed) {
+        int token=++ratingRequest;
+        int algorithm=model;
+        Chart whole=chart;
+        boolean realtime=c!=whole && !options.has(Options.SLICE);
+        int left=from,right=to;
+        float[] fullProfile=curveSpeed==speed && whole!=c?wholeCurve:null;
+        Options settings=options;
+        boolean patterns=settings.has(Options.PATTERNS),window=settings.has(Options.WINDOW_LN);
+        boolean sv=!settings.has(Options.NO_SV), composition=window && settings.has(Options.LN_COMPOSITION);
+        LinearLayout groups=stack(false);
+        patternBox=groups;
+        boolean compare=options.has(Options.COMPARE);
+        String name=realtime?"跟随游玩小窗":Rating.MODELS[algorithm];
+        TextView score=text(name+"  ·  计算中…",16,WHITE,true);
+        TextView rank=text("",20,Appearance.GOLD,true),comparison=text("",12,CYAN,false);
+        rank.setSingleLine(false);rank.setMaxLines(2);
+        rank.setVisibility(View.GONE);comparison.setVisibility(View.GONE);
+        LinearLayout resultBox=stack(false);
+        resultBox.setPadding(dp(10),dp(4),dp(10),dp(4));
+        resultBox.setBackground(Appearance.shape(resultBox,Appearance.INSET,Appearance.EDGE,10));
+        score.setAutoSizeTextTypeUniformWithConfiguration(10,16,1,android.util.TypedValue.COMPLEX_UNIT_SP);
+        resultBox.addView(rank);resultBox.addView(score);resultBox.addView(comparison);
+        TextView features=text("",12,CYAN,true);
+        features.setAutoSizeTextTypeUniformWithConfiguration(8,12,1,android.util.TypedValue.COMPLEX_UNIT_SP);
+        features.setVisibility(View.GONE);
+        resultBox.addView(features,new LinearLayout.LayoutParams(MATCH_PARENT,dp(23)));
+        body.addView(resultBox);
+        if(c.notes<4 || c.keys>10) {
+            score.setText(name+(c.notes<4?"  ·  音符不足":"  ·  超出计算范围"));
+            return;
+        }
+        ratings.execute(()->{
+            if(token!=ratingRequest) return;
+            try {
+                Rating result=realtime?rangeRating(whole,c,speed,patterns||sv,settings,left,right):
+                    Analyser.compute(c,speed,algorithm,patterns||sv,window,composition);
+                if(token!=ratingRequest) return;
+                float[] profile=fullProfile!=null?fullProfile:
+                    (whole==c || realtime?result.curve:Analyser.compute(whole,speed,0,false,false).curve);
+                a.runOnUiThread(()->{
+                    if(closed || token!=ratingRequest) return;
+                    if(game && whole==c && (settings.hud(false)||settings.hud(true))){
+                        // Let browsing settle. Never queue every chart from the candidate list.
+                        root.postDelayed(()->{
+                            if(closed || !running || token!=ratingRequest || state.playing()) return;
+                            sections.execute(()->{
+                                if(token!=ratingRequest) return;
+                                try {Analyser.live(whole,speed,settings.liveFlags());}
+                                catch(RuntimeException | LinkageError ignored) {}
+                            });
+                        },950);
+                    }
+                    if(patterns) populatePatterns(groups,result.patterns);
+                    String extra=(sv && result.sv?"SV   ":"")+result.composition;
+                    if(!extra.isEmpty()){features.setText(extra.trim());features.setVisibility(View.VISIBLE);}
+                    requestFit();
+                    if(graph!=null){wholeCurve=profile;curveSpeed=speed;graph.update(profile);}
+                    if(!Double.isFinite(result.star)) {
+                        score.setText(name+" · "+(result.rank.isEmpty()?"超出计算范围":result.rank));
+                        return;
+                    }
+                    if(result.vibro && !settings.has(Options.NO_VIBRO)){
+                        score.setText("VIBRO   ·   震动谱，暂不评级");
+                        return;
+                    }
+                    if(realtime){
+                        score.setSingleLine(false);
+                        score.setMaxLines(2);
+                        score.setText("平均 "+LiveSections.stars(result.star,result.lnStar)+"\n"+result.model);
+                    } else {
+                        score.setText(fmt("%s %.4f ★",result.starSource(),result.star)+
+                            (result.lnStar>0?fmt("  ·  LN %.2f ★",result.lnStar):"")+fmt("  ·  %.2f×",speed));
+                    }
+                    if(!result.rank.isEmpty()) {
+                        String estimator=realtime?"预估段位":result.model;
+                        SpannableString value=new SpannableString(estimator+"   "+result.rank);
+                        value.setSpan(new android.text.style.RelativeSizeSpan(estimator.length()>12?.58f:.7f),0,estimator.length(),Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                        value.setSpan(new android.text.style.ForegroundColorSpan(MUTED),0,estimator.length(),Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                        rank.setText(value);
+                        rank.setVisibility(View.VISIBLE);
+                    }
+                });
+                if(!compare || speed==1 || token!=ratingRequest || !Double.isFinite(result.star) || (result.vibro && !settings.has(Options.NO_VIBRO))) return;
+                Rating base=realtime?rangeRating(whole,c,1,false,settings,left,right):
+                        Analyser.compute(c,1,algorithm,false,window);
+                if(!Double.isFinite(base.star)) return;
+                a.runOnUiThread(()->{
+                    if(closed || token!=ratingRequest) return;
+                    comparison.setText(fmt("原速 %.4f ★   ·   %.2f×  %+.4f ★",base.star,speed,result.star-base.star));
+                    comparison.setVisibility(View.VISIBLE);requestFit();
+                });
+            } catch(RuntimeException e) {
+                a.runOnUiThread(()->{if(token==ratingRequest) score.setText(name+" · 计算失败");});
+            }
+        });
+    }
+    private Rating rangeRating(Chart whole,Chart part,double speed,boolean patterns,Options settings,int left,int right){
+        LiveSections.Range r=Analyser.live(whole,speed,settings.liveFlags()).range(part,left,right);
+        Rating full=Analyser.compute(whole,speed,0,false,false);
+        boolean composition=settings.has(Options.WINDOW_LN) && settings.has(Options.LN_COMPOSITION);
+        Rating details=patterns||composition?Analyser.compute(part,speed,0,patterns,composition,composition):null;
+        String peak="峰值 "+LiveSections.stars(r.peak,r.lnPeak)+(r.vibro?" · 略过 VIBRO":"");
+        Rating result=new Rating(r.average,r.rank,peak,details==null?"":details.patterns);
+        if(details!=null){result.sv=details.sv;result.composition=details.composition;}
+        result.lnStar=r.ln;
+        result.curve=full.curve;
+        return result;
+    }
+    int liveFlags(){return options.liveFlags();}
+    boolean detectVibro(){return !options.has(Options.NO_VIBRO);}
+    int activeModel(){return model;}
+    boolean windowLn(){return options.has(Options.WINDOW_LN);}
+    private void modelRow(Runnable change){
+        LinearLayout models=stack(true);
+        for(int i:options.slots) cell(models,modelButton(i,change),32);
+        LinearLayout extra=stack(false),line=null;
+        int count=0;
+        for(int i:Rating.PICKER) {
+            if(i==options.slots[0] || i==options.slots[1] || i==options.slots[2]) continue;
+            if(count++%3==0) {line=stack(true);extra.addView(line);}
+            cell(line,modelButton(i,change),32);
+        }
+        boolean custom=model!=options.slots[0] && model!=options.slots[1] && model!=options.slots[2];
+        extra.setVisibility(custom?View.VISIBLE:View.GONE);
+        TextView more=button(custom?"精简 ▴":"更多 ▾",v->{
+            boolean expand=extra.getVisibility()!=View.VISIBLE;
+            extra.setVisibility(expand?View.VISIBLE:View.GONE);
+            ((TextView)v).setText(expand?"精简 ▴":"更多 ▾");
+        });
+        more.setPadding(0,0,0,0);more.setTextSize(12);
+        models.addView(more,new LinearLayout.LayoutParams(dp(55),dp(32)));
+        body.addView(models);
+        body.addView(extra);
+    }
+    private TextView modelButton(int index,Runnable change){
+        TextView b=button(Rating.MODELS[index],v->{model=index;change.run();});
+        b.setPadding(0,0,0,0);b.setTextSize(index==5?10:12);
+        b.setAutoSizeTextTypeUniformWithConfiguration(8,12,1,android.util.TypedValue.COMPLEX_UNIT_SP);
+        if(index==model) Appearance.button(b,true);
+        return b;
+    }
+    private Chart section,lastWhole;
+    private DifficultyGraph graph;
+    private float[] wholeCurve;
+    private double curveSpeed;
+    private int from,to;
+    private volatile int selectionJob;
+    private void region(Chart full,int left,int right) {
+        if(closed || chart!=full) return;
+        int job=++selectionJob;
+        if(left>=right) {section=null;show(full,label);return;}
+        ratings.execute(()->{
+            if(job!=selectionJob) return;
+            try {
+                Chart part=full.section(left,right);
+                a.runOnUiThread(()->{
+                    if(!closed && job==selectionJob && chart==full) {
+                        section=part;from=left;to=right;show(full,label);
+                    }
+                });
+            } catch(IOException ex) {
+                a.runOnUiThread(()->{
+                    if(!closed && job==selectionJob && chart==full)
+                        Toast.makeText(a,ex.getMessage(),Toast.LENGTH_SHORT).show();
+                });
+            }
+        });
+    }
+    void show(Chart full,String source) {
+        if(chart!=full || !options.has(Options.GRAPH)) {
+            section=null;wholeCurve=null;selectionJob++;
+        }
+        Chart c=section==null?full:section;
+        if(game && full.contentId!=null) lastWhole=full;
+        summaryItem=null;odRequest++;
+        scroll.scrollTo(0,0);
+        chart=full;label=source;
+        body.removeAllViews();
+        double speed=speed(), duration=(c.last-c.first)/1000./speed;
+        boolean realtime=section!=null && !options.has(Options.SLICE);
+        LinearLayout song=stack(true);
+        String title=c.title.isEmpty()?"未命名谱面":c.title;
+        TextView songTitle=text(title,18,WHITE,true);
+        songTitle.setSingleLine(false);songTitle.setMaxLines(2);
+        song.addView(songTitle,new LinearLayout.LayoutParams(0,WRAP_CONTENT,1));
+        if(game && library.hasGroup()){
+            TextView back=button("‹ 换难度",v->library.back());
+            back.setTextSize(12);
+            song.addView(back,new LinearLayout.LayoutParams(dp(72),dp(30)));
+        }
+        body.addView(song);
+        String mode=section==null?source:realtime?"跟随游玩小窗":"把选段当作新谱";
+        TextView version=text(c.keys+"K   ·   "+c.version+"   ·   "+mode,12,CYAN,true);
+        version.setSingleLine(false);version.setMaxLines(2);body.addView(version);
+        if(options.has(Options.AUTHORS)){
+            String author=c.artist.isEmpty()?"":"曲师 "+c.artist;
+            if(!c.creator.isEmpty()) author+=(author.isEmpty()?"":"   ·   ")+"谱师 "+c.creator;
+            if(!author.isEmpty()) body.addView(text(author,12,MUTED,false));
+        }
+        if(!realtime) modelRow(()->{if(game) library.rememberSort();show(full,source);});
+        rating(c,speed);
+        LinearLayout strip=stack(true);
+        metric(strip,"BPM",bpm(c,speed));
+        metric(strip,"平均 NPS",duration>0?fmt("%.1f",c.notes/duration):"—");
+        metric(strip,"峰值 NPS",String.valueOf(c.peak(speed)));
+        metric(strip,"长条比例",fmt("%.1f%%",c.holds*100./c.notes));
+        body.addView(strip);
+        String totals=fmt("%d:%02d  ·  %d 音符",(int)duration/60,(int)duration%60,c.notes);
+        graph=null;
+        if(options.has(Options.GRAPH)){
+            LinearLayout graphTitle=stack(true);
+            TextView caption=text("",11,CYAN,true);
+            graphTitle.addView(caption,new LinearLayout.LayoutParams(0,WRAP_CONTENT,1));
+            if(section==null) graphTitle.addView(text(totals,11,MUTED,false));
+            body.addView(graphTitle);
+            graph=new DifficultyGraph(this,full,caption,(l,r)->region(full,l,r),
+                    section==null?0:from,section==null?0:to,speed);
+            body.addView(graph,new LinearLayout.LayoutParams(MATCH_PARENT,dp(54)));
+            if(curveSpeed==speed) graph.update(wholeCurve);
+        }
+        if(graph==null || section!=null) body.addView(text(totals,11,MUTED,false));
+        if(options.has(Options.PATTERNS)) body.addView(patternBox);
+        addSpeed(full,source);
+        requestFit();
+    }
+    private void metric(LinearLayout strip,String title,String value){
+        LinearLayout item=stack(false);
+        TextView amount=text(value,14,WHITE,true),name=text(title,10,MUTED,false);
+        amount.setGravity(Gravity.CENTER);name.setGravity(Gravity.CENTER);
+        amount.setAutoSizeTextTypeUniformWithConfiguration(9,14,1,android.util.TypedValue.COMPLEX_UNIT_SP);
+        item.addView(amount,new LinearLayout.LayoutParams(MATCH_PARENT,dp(22)));
+        item.addView(name,new LinearLayout.LayoutParams(MATCH_PARENT,dp(18)));
+        strip.addView(item,new LinearLayout.LayoutParams(0,WRAP_CONTENT,1));
+    }
+    private void addSpeed(Chart c,String source) {
+        LinearLayout header=stack(true);
+        TextView current=text(fmt("%.2f×",speed()),15,CYAN,true);
+        if(game) {
+            Switch follow=new Switch(a);Appearance.tint(follow);
+            follow.setText(!manualRate && gameHundredths==0?"跟随游戏 · 等待倍速":!manualRate && gameHundredths<0?"跟随 Turbo":"跟随游戏");
+            follow.setTextColor(WHITE);follow.setTextSize(13);
+            follow.setChecked(!manualRate);
+            follow.setOnCheckedChangeListener((v,on)->{
+                if(c!=chart || closed) return;
+                if(!on) rate=Math.min(200,Math.max(50,(int)Math.round(speed()*100)));
+                manualRate=!on;show(c,source);
+            });
+            header.addView(follow,new LinearLayout.LayoutParams(0,dp(36),1));
+        } else header.addView(text("分析倍率",13,WHITE,true),new LinearLayout.LayoutParams(0,dp(36),1));
+        current.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
+        header.addView(current,new LinearLayout.LayoutParams(dp(76),dp(36)));
+        body.addView(header);
+        if(game && !manualRate) return;
+        LinearLayout controls=stack(true);
+        SeekBar slider=new SeekBar(a);Appearance.tint(slider);
+        slider.setMax(150);slider.setProgress(rate-50);
+        slider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
+            boolean tracking;
+            public void onProgressChanged(SeekBar v,int n,boolean user) {
+                if(!user) return;
+                current.setText(fmt("%.2f×",(n+50)/100.));
+                if(!tracking) commit(n);
+            }
+            public void onStartTrackingTouch(SeekBar v){tracking=true;}
+            public void onStopTrackingTouch(SeekBar v){tracking=false;commit(v.getProgress());}
+            void commit(int n){
+                if(c==chart && rate!=n+50 && !closed){rate=n+50;show(c,source);}
+            }
+        });
+        controls.addView(button("−",v->{if(rate>50){rate--;show(c,source);}}),new LinearLayout.LayoutParams(dp(39),dp(36)));
+        controls.addView(slider,new LinearLayout.LayoutParams(0,dp(42),1));
+        controls.addView(button("+",v->{if(rate<200){rate++;show(c,source);}}),new LinearLayout.LayoutParams(dp(39),dp(36)));
+        body.addView(controls);
+    }
+    private LinearLayout patternBox;
+    private void populatePatterns(LinearLayout box,String report) {
+        if(report.isEmpty()) return;
+        String[] lines=report.split("\n");
+        LinearLayout headline=stack(true);
+        headline.addView(text(lines[0],12,CYAN,true),new LinearLayout.LayoutParams(0,WRAP_CONTENT,1));
+        if(lines.length>1) headline.addView(text("最多的键型记为 100%",10,MUTED,false));
+        box.addView(headline);
+        for(int i=1;i<lines.length;i++) {
+            int divider=lines[i].lastIndexOf('|');
+            if(divider<0) continue;
+            float amount=Float.parseFloat(lines[i].substring(divider+1))/100f;
+            LinearLayout row=stack(true);
+            row.addView(text(lines[i].substring(0,divider),11,WHITE,false),new LinearLayout.LayoutParams(0,dp(20),1));
+            View bar=new View(a);
+            bar.setBackground(round(COLORS[(i-1)%COLORS.length],3));
+            FrameLayout track=new FrameLayout(a);track.setBackground(round(Appearance.CONTROL,3));
+            track.addView(bar,new FrameLayout.LayoutParams(Math.max(1,Math.round(dp(80)*amount)),MATCH_PARENT));
+            row.addView(track,new LinearLayout.LayoutParams(dp(80),dp(5)));
+            TextView percent=text(fmt("%.1f%%",100*amount),11,WHITE,true);
+            percent.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
+            row.addView(percent,new LinearLayout.LayoutParams(dp(52),dp(20)));
+            box.addView(row);
+        }
+    }
+    void tool(int id) {
+        if(closed || state.playing()) return;
+        open();
+        if(id==1) library.requestPicker();
+        else if(id==2) library.follow();
+        else if(id==3) library.refresh();
+    }
+    void tools(View anchor) {
+        PopupMenu popup=new PopupMenu(a,anchor);
+        popup.getMenu().add(0,1,0,"手动选谱");
+        popup.getMenu().add(0,2,1,"跟随游戏");
+        popup.getMenu().add(0,3,2,"刷新谱库");
+        popup.setOnMenuItemClickListener(item->{
+            tool(item.getItemId());
+            return true;
+        });
+        popup.show();
+    }
+    void pick() {
+        if(closed || state.playing()) return;
+        List<File> all=library.choices();
+        if(all.isEmpty()) {
+            Toast.makeText(a,"还没有找到谱面，扫描完成后请重试",Toast.LENGTH_SHORT).show();
+            return;
+        }
+        LinearLayout content=stack(false);
+        EditText query=new EditText(a);
+        query.setHint("按目录或文件名查找");query.setSingleLine();
+        ListView list=new ListView(a);
+        content.addView(query);content.addView(list,new LinearLayout.LayoutParams(MATCH_PARENT,Math.min(dp(380),root.getHeight()/2)));
+        AlertDialog dialog=new AlertDialog.Builder(a).setTitle("选择谱面 · 手动锁定").setView(content).setNegativeButton("取消",null).create();
+        ArrayList<File> filtered=new ArrayList<>();
+        ArrayAdapter<String> rows=new ArrayAdapter<>(a,android.R.layout.simple_list_item_1);
+        list.setAdapter(rows);
+        list.setOnItemClickListener((p,v,i,id)->{dialog.dismiss();library.load(filtered.get(i),true);});
+        query.addTextChangedListener(new TextWatcher() {
+            public void beforeTextChanged(CharSequence s,int start,int count,int after){}
+            public void afterTextChanged(Editable s){}
+            public void onTextChanged(CharSequence s,int start,int before,int count) {
+                String term=s.toString().toLowerCase(Locale.ROOT);
+                rows.setNotifyOnChange(false);rows.clear();filtered.clear();
+                for(File f:all) {
+                    String name=library.relativeName(f);
+                    if(!name.toLowerCase(Locale.ROOT).contains(term)) continue;
+                    rows.add(name);filtered.add(f);
+                }
+                rows.notifyDataSetChanged();
+            }
+        });
+        query.setText("");
+        picker=dialog;
+        dialog.setOnDismissListener(d->{if(picker==dialog) picker=null;});
+        dialog.show();
+    }
+}

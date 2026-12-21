@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">KeyScope 谱面分析</string>
+    <string name="description">为 Malody V 提供选谱分析、游玩时的分段难度和成绩回放。</string>
+    <color name="icon_background">#60F8EF</color>
+</resources>

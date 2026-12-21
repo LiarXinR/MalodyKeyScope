@@ -1,0 +1,184 @@
+package app.keyscope.rhythm;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.*;
+import static app.keyscope.rhythm.Chart.require;
+
+/** Local .mrv reader, limited to score, timing and 4K gameplay records. */
+final class Replay {
+    private static final String BAD="回放损坏或字段格式不支持";
+    private static final class Fields {
+        final byte[] data;
+        final int end;
+        int pos,field,type,start;
+        long value;
+        Fields(byte[] bytes,int from,int to){data=bytes;pos=from;end=to;}
+        long varint() throws IOException {
+            long result=0;
+            for(int shift=0;shift<=63;shift+=7) {
+                require(pos<end,BAD);
+                int b=data[pos++]&255;
+                require(shift<63 || b<=1,BAD);
+                result|=(long)(b&127)<<shift;
+                if(b<128) return result;
+            }
+            throw new IOException(BAD);
+        }
+        boolean next() throws IOException {
+            if(pos==end) return false;
+            long key=varint();
+            require(key>=8 && key<=0xffffffffL,BAD);
+            field=(int)(key>>>3);type=(int)(key&7);
+            if(type==0) value=varint();
+            else {
+                long len=type==2?varint():type==1?8:type==5?4:-1;
+                require(len>=0 && len<=end-pos,BAD);
+                start=pos;pos+=(int)len;
+            }
+            return true;
+        }
+        Fields child() throws IOException {require(type==2,BAD);return new Fields(data,start,pos);}
+        int number() throws IOException {require(type==0,BAD);return (int)value;}
+        float decimal() throws IOException {
+            require(type==5,BAD);
+            int v=0;
+            for(int i=0;i<4;i++) v|=(data[start+i]&255)<<(8*i);
+            float x=Float.intBitsToFloat(v);
+            require(Float.isFinite(x),BAD);
+            return x;
+        }
+    }
+    private final byte[] raw;
+    // The chart identifier normally precedes the frame stream. A partial
+    // header is sufficient to filter candidates, never to accept a score.
+    static String chartHeader(byte[] bytes,int length) throws IOException {
+        Fields f=new Fields(bytes,0,length);
+        while(f.next()) if(f.field==5) {
+            require(f.type==2 && f.pos-f.start==32,BAD);
+            return new String(bytes,f.start,32,StandardCharsets.US_ASCII);
+        }
+        return "";
+    }
+    String md5;
+    long scoreTime;
+    int mods,score,combo,pauses;
+    double rate,acc;
+    private final int[] heads=new int[4];
+    final List<Action> actions=new ArrayList<>();
+    Replay() {raw=null;}
+    String id;
+    String identity() throws IOException {
+        if(id==null && raw!=null) {
+            try {id=ChartMatcher.digest(raw);}
+            catch(java.security.NoSuchAlgorithmException ex){throw new IOException("无法核对回放");}
+        }
+        require(id!=null && id.matches("[0-9a-f]{32}"),"回放标识无效");
+        return id;
+    }
+    int bytes(){return raw==null?0:raw.length;}
+    static final class Action {
+        final int time,lane;final boolean down;
+        Action(int t,int k,boolean d){time=t;lane=k;down=d;}
+    }
+    Replay(byte[] raw) throws IOException {
+        require(raw.length<=Chart.LIMIT,BAD);
+        this.raw=raw;
+        Fields f=new Fields(raw,0,raw.length);
+        boolean saved=false,speed=false;
+        while(f.next()) {
+            if(f.field==5) {
+                require(f.type==2 && f.pos-f.start==32,BAD);
+                md5=new String(raw,f.start,32,StandardCharsets.US_ASCII);
+                require(md5.matches("[0-9a-fA-F]{32}"),BAD);
+            } else if(f.field==8) {
+                Fields s=f.child();
+                require(!saved,BAD);saved=true;
+                while(s.next()) switch(s.field) {
+                    case 1:require(s.number()==0,"仅支持 Key 模式");break;
+                    case 2:mods=s.number();break;
+                    case 5:score=s.number();break;
+                    case 6:combo=s.number();break;
+                    case 11:acc=s.decimal();break;
+                    case 12:scoreTime=Integer.toUnsignedLong(s.number());break;
+                    case 18:float completed=s.decimal();require(completed==0 || completed==1,"回放未完成全谱");break;
+                }
+            } else if(f.field==10) {
+                Fields j=f.child();
+                while(j.next()) if(j.field==1){rate=j.decimal();speed=true;}
+            }
+        }
+        require(saved && md5!=null && combo>=0 && score>=0,BAD);
+        if(!speed) rate=(mods&32)!=0?1.5:(mods&16)!=0?1.2:(mods&256)!=0?.8:1;
+        require(rate>=.05 && rate<=10,"无效回放倍率");
+    }
+    Chart match(byte[] bytes) throws Exception {
+        require(md5!=null && raw!=null,"这条成绩已匹配谱面。要换回放，请先选择 .mrv 文件");
+        byte[] digest=MessageDigest.getInstance("MD5").digest(bytes);
+        for(int i=0;i<16;i++)
+            require(Integer.parseInt(md5.substring(2*i,2*i+2),16)==(digest[i]&255),"谱面内容与回放时的版本不匹配");
+        Chart c=Chart.parse(bytes,true);
+        require(c.keys==4,"目前只支持换算 4K 谱面的 OD 成绩");
+        decode(c);
+        return c;
+    }
+    // Only a neutral rewind with no scoring events is safe to discard.
+    void decode(Chart c) throws IOException {
+        actions.clear();pauses=0;
+        Arrays.fill(heads,0);
+        int[] ends=new int[4];Arrays.fill(ends,Integer.MIN_VALUE);
+        int held=0,guard=0,high=Integer.MIN_VALUE,prev=high,index=0,inputs=0;
+        boolean recovering=false;
+        Fields row=new Fields(raw,0,raw.length);
+        while(row.next()) if(row.field==9) {
+            Fields f=row.child();
+            int time=0,seq=0;
+            while(f.next()) {
+                if(f.field==1) time=f.number();
+                if(f.field==2) seq=f.number();
+            }
+            require(index<400000 && seq==index++,"回放记录序号不连续或记录过多");
+            if(time<prev) {
+                require(!recovering && guard==0 && held==0 && ++pauses<=256,"暂停时按键状态不明");
+                for(Rework.Note n:c.objects)
+                    require(!(n.hold && n.h<=high && high<n.t && ends[n.k]<n.h),"暂停跨越未结束的长条");
+                recovering=true;
+            }
+            prev=time;
+            if(recovering && time>=high){guard=held;held=0;recovering=false;}
+            int guarded=guard;
+            f=row.child();
+            while(f.next()) if(f.field==3) {
+                Fields cell=f.child();
+                while(cell.next()) {
+                    int tag=cell.field;
+                    if(recovering) require(tag==1||tag==2||tag==11||tag==12||tag==32,"暂停倒带期间存在判定或计分");
+                    if(tag==1 || tag==2) {
+                        int k=cell.number(),bit=1<<k;
+                        require(k>=0 && k<4 && ++inputs<=400000,"按键列号或数量不支持");
+                        if((guard&bit)!=0){if(tag==2) guard&=~bit;continue;}
+                        held=tag==1?held|bit:held&~bit;
+                        if(!recovering) actions.add(new Action(time,k,tag==1));
+                    } else if(tag==31) {
+                        int k=0,timing=0;
+                        Fields hit=cell.child();
+                        while(hit.next()) {
+                            if(hit.field==1) k=hit.number();
+                            if(hit.field==3) timing=hit.number();
+                        }
+                        require(k>=0 && k<4 && (guarded&(1<<k))==0,"判定列号或暂停状态异常");
+                        if((timing&31)!=0) heads[k]++;
+                        if((timing&2048)!=0) ends[k]=time;
+                    }
+                }
+            }
+            high=Math.max(high,time);
+        }
+        require(!recovering && guard==0 && !actions.isEmpty(),"按键记录缺失或暂停恢复不完整");
+        require(high>=c.last-190*rate,"回放未覆盖谱面结尾");
+        for(Rework.Note n:c.objects) heads[n.k]--;
+        for(int n:heads) require(n==0,"各列判定数与原谱不符，可能存在变换或记录不全");
+    }
+    boolean transformed(){return (mods&~(1|8|16|32|64|256|512|1024))!=0;}
+}

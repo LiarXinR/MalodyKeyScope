@@ -1,0 +1,13 @@
+build/
+*.apk
+__pycache__/
+*.pyc
+*.idsig
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.dpapi
+*.key
+*.pem
+*.zip

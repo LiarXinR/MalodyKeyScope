@@ -1,0 +1,121 @@
+package app.keyscope.rhythm;
+
+import android.app.Activity;
+import android.os.Bundle;
+import android.content.Intent;
+import android.net.Uri;
+import android.view.Display;
+import android.view.Window;
+import android.view.WindowManager;
+import java.util.concurrent.*;
+
+public final class Preview extends Activity {
+    private final ExecutorService worker=Executors.newSingleThreadExecutor();
+    private Panel panel;
+    private Dashboard dashboard;
+    private int request;
+    private int fps;
+    int targetFps(){return fps;}
+    void setTargetFps(int value){
+        fps=value;
+        SettingsReceiver.prefs(this).edit().putInt("appFps",fps).apply();
+        applyFps(getWindow());
+    }
+    private Display.Mode[] screenModes(){
+        Display display=getWindowManager().getDefaultDisplay();
+        Display.Mode current=display.getMode();
+        java.util.ArrayList<Display.Mode> modes=new java.util.ArrayList<>();
+        for(Display.Mode mode:display.getSupportedModes()){
+            if(mode.getPhysicalWidth()==current.getPhysicalWidth() &&
+                    mode.getPhysicalHeight()==current.getPhysicalHeight()) modes.add(mode);
+        }
+        return modes.toArray(new Display.Mode[0]);
+    }
+    void applyFps(Window window){
+        // Only request modes at the current resolution. No system-wide changes.
+        Display.Mode preferred=null;
+        for(Display.Mode mode:screenModes()){
+            if(mode.getRefreshRate()<=fps+.5f && (preferred==null ||
+                    mode.getRefreshRate()>preferred.getRefreshRate())) preferred=mode;
+        }
+        WindowManager.LayoutParams attrs=window.getAttributes();
+        attrs.preferredDisplayModeId=preferred==null?0:preferred.getModeId();
+        attrs.preferredRefreshRate=preferred==null?fps:preferred.getRefreshRate();
+        window.setAttributes(attrs);
+    }
+    void loadTargetFps(){
+        float maximum=0;
+        for(Display.Mode mode:screenModes()) maximum=Math.max(maximum,mode.getRefreshRate());
+        fps=ReplayFrames.target(SettingsReceiver.prefs(this).getInt("appFps",0),maximum);
+        applyFps(getWindow());
+    }
+    @Override public void onCreate(Bundle saved) {
+        super.onCreate(saved);
+        loadTargetFps();
+        getWindow().getDecorView().setBackgroundColor(Appearance.CANVAS);
+        if(!getIntent().getBooleanExtra("preview",false)) {
+            HistoryLink.init(this);
+            dashboard=new Dashboard(this,worker);
+            return;
+        }
+        panel=new Panel(this,false);
+        sample();
+    }
+    @Override public Object onRetainNonConfigurationInstance(){
+        return dashboard==null?null:dashboard.retained();
+    }
+    @Override protected void onResume() {
+        super.onResume();
+        if(dashboard!=null) dashboard.resumed();
+    }
+    @Override protected void onPause() {
+        if(dashboard!=null) dashboard.paused();
+        super.onPause();
+    }
+    void choose() {
+        choose(7);
+    }
+    void choose(int code) {
+        Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
+        // Providers disagree on the MIME type for .mrv. Validate the selected
+        // document in importFile before reading any replay data.
+        startActivityForResult(i,code);
+    }
+    byte[] importFile(Uri uri,boolean replay) throws java.io.IOException {
+        String name=uri.getLastPathSegment();
+        long size=-1;
+        String display=android.provider.OpenableColumns.DISPLAY_NAME,length=android.provider.OpenableColumns.SIZE;
+        try(android.database.Cursor cursor=getContentResolver().query(uri,null,null,null,null)) {
+            if(cursor!=null && cursor.moveToFirst()) {
+                int n=cursor.getColumnIndex(display),s=cursor.getColumnIndex(length);
+                if(n>=0 && !cursor.isNull(n)) name=cursor.getString(n);
+                if(s>=0 && !cursor.isNull(s)) size=cursor.getLong(s);
+            }
+        }
+        ImportFile.check(name,size,replay);
+        return ImportFile.read(getContentResolver().openInputStream(uri));
+    }
+    @Override protected void onActivityResult(int code,int result,Intent data) {
+        super.onActivityResult(code,result,data);
+        if(result!=RESULT_OK || data==null || data.getData()==null) return;
+        if(dashboard!=null) dashboard.read(code,data.getData());
+        else if(code==7) read(data.getData());
+    }
+    void sample() {read(null);}
+    void read(Uri uri) {
+        int id=++request;
+        panel.message("正在分析","仅在本机计算");
+        worker.execute(()->{
+            try {
+                Chart c=Chart.parse(uri==null?Chart.read(getAssets().open("preview.mc")):importFile(uri,false));
+                runOnUiThread(()->{if(id==request) panel.show(c,uri==null?"示例谱面":"本地文件");});
+            } catch(Exception e) {
+                runOnUiThread(()->{if(id==request) panel.message("读取失败",Chart.problem(e));});
+            }
+        });
+    }
+    @Override protected void onDestroy() {
+        request++;if(dashboard!=null) dashboard.destroy();
+        worker.shutdownNow();if(panel!=null) panel.close();super.onDestroy();
+    }
+}

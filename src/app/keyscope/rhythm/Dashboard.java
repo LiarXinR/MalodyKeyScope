@@ -1,0 +1,1056 @@
+package app.keyscope.rhythm;
+
+import android.app.AlertDialog;
+import android.content.*;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
+import android.view.*;
+import android.widget.*;
+import java.util.*;
+import java.util.concurrent.*;
+import static android.view.ViewGroup.LayoutParams.*;
+import static app.keyscope.rhythm.Panel.*;
+
+/** Home screen of the existing launcher activity. Only Options crosses into the game. */
+final class Dashboard {
+    private static final String[] TABS={"卡片设置","成绩回放","联动检查"};
+    private static final int REPLAY=8;
+    private final Preview a;
+    private final ExecutorService worker;
+    private final LinearLayout page,tabs;
+    private final ScrollView scroll;
+    private final SharedPreferences prefs;
+    private final boolean wide;
+    private Options options;
+    private int tab,od;
+    private boolean followLatest=true;
+    private volatile int request;
+    private boolean tails;
+    private Replay replay;
+    private String result="打开 .mrv 回放后，会自动在游戏里查找对应的谱面。";
+    private TextView report,retryMatch;
+    private int dp(int n){return Math.round(n*a.getResources().getDisplayMetrics().density);}
+    private LinearLayout layout(boolean row) {
+        LinearLayout l=new LinearLayout(a);
+        l.setOrientation(row?LinearLayout.HORIZONTAL:LinearLayout.VERTICAL);
+        return l;
+    }
+    private GradientDrawable bg(int color,int radius) {
+        GradientDrawable d=new GradientDrawable();
+        d.setCornerRadius(dp(radius));d.setColor(color);return d;
+    }
+    private TextView label(LinearLayout parent,String s,int size,int color,boolean bold) {
+        TextView t=new TextView(a);
+        t.setText(s);t.setTextSize(size);t.setTextColor(color);
+        if(bold) t.setTypeface(Typeface.DEFAULT_BOLD);
+        t.setIncludeFontPadding(false);t.setPadding(0,dp(5),0,dp(5));t.setLineSpacing(dp(3),1);
+        if(parent!=null) parent.addView(t);
+        return t;
+    }
+    private LinearLayout section(String title) {
+        return section(page,title);
+    }
+    private LinearLayout section(LinearLayout parent,String title) {
+        LinearLayout box=layout(false);
+        box.setBackground(Appearance.shape(box,Appearance.SURFACE,Appearance.EDGE,18));
+        box.setPadding(dp(17),dp(12),dp(17),dp(14));
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(MATCH_PARENT,WRAP_CONTENT);
+        lp.topMargin=dp(14);
+        parent.addView(box,lp);
+        label(box,title,17,WHITE,true);
+        return box;
+    }
+    private void divider(LinearLayout parent){
+        View line=new View(a);line.setBackgroundColor(Appearance.EDGE);
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(MATCH_PARENT,Math.max(1,dp(1)/2));
+        lp.setMargins(0,dp(9),0,dp(9));parent.addView(line,lp);
+    }
+    private TextView action(LinearLayout parent,String title,boolean active,View.OnClickListener listener) {
+        TextView v=label(null,title,14,WHITE,true);
+        Appearance.button(v,active);
+        v.setMaxLines(2);v.setPadding(dp(3),0,dp(3),0);
+        v.setAutoSizeTextTypeUniformWithConfiguration(10,14,1,android.util.TypedValue.COMPLEX_UNIT_SP);
+        v.setGravity(Gravity.CENTER);v.setOnClickListener(listener);
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(44),1);
+        lp.setMargins(dp(3),dp(4),dp(3),dp(4));parent.addView(v,lp);
+        return v;
+    }
+    private Switch tailSwitch;
+    private SeekBar odSlider;
+    private TextView odValue;
+    private final Runnable[] layouts=new Runnable[2];
+    private final SharedPreferences.OnSharedPreferenceChangeListener changed=(p,key)->{
+        if("od".equals(key) || "tails".equals(key)) refreshJudge();
+        if(tab==2 && ("readerTime".equals(key) || "request".equals(key))) refreshConnection();
+        if(tab==0 && key!=null && (key.startsWith("dan") || key.startsWith("card")))
+            for(Runnable update:layouts) if(update!=null) update.run();
+    };
+    private void placement(LinearLayout box,boolean play){
+        String key=play?"dan":"card",name=play?"游玩小窗":"分析卡片";
+        int max=play?165:140;
+        LinearLayout heading=row(box);
+        TextView title=label(null,name,15,WHITE,true);
+        heading.addView(title,new LinearLayout.LayoutParams(0,WRAP_CONTENT,1));
+        TextView value=label(heading,"",14,CYAN,true);
+        SeekBar size=new SeekBar(a);size.setMax(max-50);Appearance.tint(size);
+        size.setContentDescription(name+"大小，50% 到 "+max+"%");
+        box.addView(size,new LinearLayout.LayoutParams(MATCH_PARENT,dp(40)));
+        LinearLayout row=layout(true);box.addView(row);
+        String[] names={"左上","右上",play?"左中":"左下",play?"右中":"右下","重置"};
+        int[] left={12,990,12,990,play?990:12},top={55,55,play?500:945,play?500:945,play?55:500};
+        TextView[] choices=new TextView[5];
+        for(int i=0;i<5;i++){
+            int pos=i;
+            choices[i]=action(row,names[i],false,v->{
+                SharedPreferences.Editor edit=prefs.edit().putInt(key+"X",left[pos]).putInt(key+"Y",top[pos]);
+                if(pos==4) edit.putInt(key+"Scale",100);
+                edit.apply();
+            });
+            choices[i].setSingleLine();choices[i].setPadding(0,0,0,0);
+            choices[i].setContentDescription(name+" · "+names[i]);
+        }
+        Runnable refresh=()->{
+            int scale=Math.max(50,Math.min(max,prefs.getInt(key+"Scale",100)));
+            int x=prefs.getInt(key+"X",left[4]),y=prefs.getInt(key+"Y",top[4]);
+            size.setProgress(scale-50);
+            String position=!play && x==12 && y==500?"左侧居中":"自定义";
+            for(int i=0;i<4;i++){
+                boolean selected=x==left[i] && y==top[i];
+                if(selected) position=names[i];
+                if(choices[i].isSelected()!=selected) Appearance.button(choices[i],selected);
+            }
+            value.setText(position+"   ·   "+scale+"%");
+        };
+        layouts[play?1:0]=refresh;refresh.run();
+        size.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
+            public void onProgressChanged(SeekBar s,int value,boolean user){
+                if(user) prefs.edit().putInt(key+"Scale",value+50).apply();
+            }
+            public void onStartTrackingTouch(SeekBar s){}
+            public void onStopTrackingTouch(SeekBar s){}
+        });
+    }
+    private void refreshJudge(){
+        int value=prefs.getInt("od",80);boolean on=prefs.getBoolean("tails",true);
+        if(value==od && on==tails) return;
+        od=value;tails=on;
+        if(tab==1 && odSlider!=null && tailSwitch!=null){
+            odSlider.setProgress(od);tailSwitch.setChecked(tails);
+            odValue.setText(fmt("目标 OD  %.1f   ·   %s",od/10.,Rejudge.window(od)));score();
+        }
+    }
+    private Switch setting(LinearLayout parent,String text,boolean checked){
+        Switch sw=new Switch(a);
+        Appearance.tint(sw);sw.setText(text);sw.setTextSize(15);sw.setTextColor(WHITE);sw.setMinHeight(dp(44));
+        sw.setChecked(checked);
+        parent.addView(sw,new LinearLayout.LayoutParams(MATCH_PARENT,WRAP_CONTENT));
+        return sw;
+    }
+    private Switch toggle(LinearLayout parent,String text,int flag) {
+        Switch sw=setting(parent,text,flag==0?tails:options.has(flag));
+        sw.setOnCheckedChangeListener((v,on)->{
+            if(flag==0) {
+                if(tails==on) return;
+                tails=on;prefs.edit().putBoolean("tails",on).apply();HistoryLink.pushJudge(od,tails);score();return;
+            }
+            options=new Options(options.order(),on?options.flags|flag:options.flags&~flag);
+            SettingsReceiver.save(a,options);
+        });
+        if(flag==0) tailSwitch=sw;
+        return sw;
+    }
+    Dashboard(Preview a,ExecutorService worker) {
+        this.a=a;this.worker=worker;
+        wide=a.getResources().getConfiguration().screenWidthDp>=780;
+        review=a.getLastNonConfigurationInstance() instanceof Review?(Review)a.getLastNonConfigurationInstance():new Review();
+        followLatest=review.a==null;
+        prefs=SettingsReceiver.prefs(a);
+        prefs.registerOnSharedPreferenceChangeListener(changed);
+        options=SettingsReceiver.read(a);
+        tails=prefs.getBoolean("tails",true);od=prefs.getInt("od",80);
+        LinearLayout main=layout(false);
+        main.setPadding(dp(14),dp(10),dp(14),0);
+        LinearLayout header=row(main);header.setGravity(Gravity.CENTER_VERTICAL);
+        ImageView icon=new ImageView(a);
+        icon.setImageResource(a.getApplicationInfo().icon);
+        header.addView(icon,new LinearLayout.LayoutParams(dp(40),dp(40)));
+        TextView brand=label(header,"谱面分析",22,WHITE,true);
+        brand.setPadding(dp(10),0,dp(11),0);
+        String version="";
+        try { version="v"+a.getPackageManager().getPackageInfo(a.getPackageName(),0).versionName; }
+        catch(android.content.pm.PackageManager.NameNotFoundException ignored) {}
+        TextView subtitle=label(null,wide?"KeyScope   ·   "+version:version,13,MUTED,false);
+        subtitle.setSingleLine();
+        subtitle.setAutoSizeTextTypeUniformWithConfiguration(9,13,1,android.util.TypedValue.COMPLEX_UNIT_SP);
+        header.addView(subtitle,new LinearLayout.LayoutParams(0,WRAP_CONTENT,1));
+        tabs=layout(true);
+        tabs.setBackground(Appearance.shape(tabs,Appearance.SURFACE,Appearance.EDGE,14));
+        tabs.setPadding(dp(2),0,dp(2),0);
+        if(wide) header.addView(tabs,new LinearLayout.LayoutParams(dp(405),WRAP_CONTENT));
+        else {
+            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(MATCH_PARENT,WRAP_CONTENT);
+            lp.topMargin=dp(8);main.addView(tabs,lp);
+        }
+        scroll=new ScrollView(a);page=layout(false);
+        scroll.setVerticalScrollBarEnabled(false);
+        page.setPadding(0,0,0,dp(38));
+        scroll.addView(page);main.addView(scroll,new LinearLayout.LayoutParams(MATCH_PARENT,0,1));
+        FrameLayout root=new FrameLayout(a);
+        root.setOnApplyWindowInsetsListener((v,i)->{
+            v.setPadding(i.getSystemWindowInsetLeft(),i.getSystemWindowInsetTop(),
+                    i.getSystemWindowInsetRight(),i.getSystemWindowInsetBottom());return i;
+        });
+        int width=Math.min(dp(wide?1070:750),dp(a.getResources().getConfiguration().screenWidthDp));
+        root.addView(main,new FrameLayout.LayoutParams(width,MATCH_PARENT,Gravity.CENTER_HORIZONTAL));
+        a.setContentView(root);
+        select(review.a==null?0:1);
+    }
+    Review retained(){return review;}
+    private void select(int index) {
+        closeInline();
+        tab=index;
+        page.removeAllViews();tabs.removeAllViews();scroll.scrollTo(0,0);
+        for(int i=0;i<TABS.length;i++) {
+            int n=i;TextView t=action(tabs,TABS[i],tab==i,v->{if(tab!=n)select(n);});
+            Appearance.interactive(t,tab==i?Appearance.ACTIVE:Appearance.SURFACE,0,10);
+            t.setTextColor(tab==i?CYAN:MUTED);
+        }
+        int margin=wide && tab!=0?dp(50):0;
+        page.setPadding(margin,0,margin,dp(38));
+        if(tab==0) settings();else if(tab==1) files();else checks();
+    }
+    private void segmentModes(LinearLayout box){
+        String[] names={"跟随游玩小窗","把选段当作新谱"};
+        String[] hints={"沿用游玩和回放的自动分段。选中一段查看单点和长条难度，跨段查看平均和峰值。",
+                "想单独给这段评级？用卡片上选的算法重算星数和段位。计算会考虑时长，片段太短时星数可能偏低。"};
+        LinearLayout[] choices=new LinearLayout[2];
+        TextView[] titles=new TextView[2];
+        Runnable refresh=()->{
+            for(int i=0;i<2;i++){
+                boolean selected=options.has(Options.SLICE)==(i==1);
+                choices[i].setSelected(selected);
+                Appearance.interactive(choices[i],selected?Appearance.ACTIVE:Appearance.INSET,
+                        selected?CYAN:Appearance.EDGE,12);
+                titles[i].setText((selected?"●   ":"○   ")+names[i]);
+                titles[i].setTextColor(selected?CYAN:WHITE);
+            }
+        };
+        for(int i=0;i<2;i++){
+            boolean slice=i==1;
+            LinearLayout item=choices[i]=layout(false);
+            item.setPadding(dp(13),dp(6),dp(13),dp(7));
+            titles[i]=label(item,"",15,WHITE,true);
+            label(item,hints[i],13,MUTED,false);
+            item.setContentDescription(names[i]+"。"+hints[i]);
+            item.setOnClickListener(v->{
+                if(options.has(Options.SLICE)==slice) return;
+                options=new Options(options.order(),slice?options.flags|Options.SLICE:options.flags&~Options.SLICE);
+                SettingsReceiver.save(a,options);refresh.run();
+            });
+            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(MATCH_PARENT,WRAP_CONTENT);
+            lp.topMargin=dp(8);box.addView(item,lp);
+        }
+        refresh.run();
+    }
+    private void defaultOnSwitch(LinearLayout box,String title,int disabled){
+        Switch sw=setting(box,title,!options.has(disabled));
+        sw.setOnCheckedChangeListener((v,on)->{
+            options=new Options(options.order(),on?options.flags&~disabled:options.flags|disabled);
+            SettingsReceiver.save(a,options);
+        });
+    }
+    private void settings() {
+        LinearLayout left=page,right=page;
+        if(wide){
+            LinearLayout columns=row(page);
+            left=layout(false);right=layout(false);
+            columns.addView(left,new LinearLayout.LayoutParams(0,WRAP_CONTENT,1));
+            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,WRAP_CONTENT,1);
+            lp.setMarginStart(dp(16));columns.addView(right,lp);
+        }
+        LinearLayout segments=section(left,"选段分析");
+        toggle(segments,"在卡片上显示难度图",Options.GRAPH);
+        label(segments,"双击难度图，左右拖动选一段。再双击一次，回到全谱。",13,MUTED,false);
+        segmentModes(segments);
+        divider(segments);
+        defaultOnSwitch(segments,"自适应分段",Options.FIXED_WINDOW);
+        label(segments,"游玩、回放和跟随小窗的选段分析共用。按难度变化切段，每段分别估算单点和长条。关闭后每秒更新一次，取前 2 秒和后 1 秒。",13,MUTED,false);
+        defaultOnSwitch(segments,"标记 Vibro 段",Options.NO_LIVE_VIBRO);
+        label(segments,"遇到密集的单列震动段时显示 VIBRO，跳过这段的段位。",13,MUTED,false);
+
+        LinearLayout box=section(left,"常用算法");
+        label(box,"点下方按钮更换算法。选中已有的算法时，两个位置会互换。",13,MUTED,false);
+        slots(row(box));
+        label(box,"第一个是默认算法，卡片会记住上次选择。4K 的 Daniel 和 7K 的 Proj7k 有独立星数。其余算法共用 Sunny 星数，主要比较预估段位。",13,MUTED,false);
+        divider(box);
+        Switch improve=setting(box,"改进 Sunny LN 估计",options.has(Options.WINDOW_LN));
+        label(box,"跳过纯单点和长条稀少的部分，单独计算长条星数与段位。Proj7k 保留自己的评级。",13,MUTED,false);
+        Switch breakdown=toggle(box,"分析谱面 LN 成分",Options.LN_COMPOSITION);
+        breakdown.setEnabled(improve.isChecked());
+        improve.setOnCheckedChangeListener((v,on)->{
+            options=new Options(options.order(),on?options.flags|Options.WINDOW_LN:options.flags&~Options.WINDOW_LN);
+            breakdown.setEnabled(on);
+            SettingsReceiver.save(a,options);
+        });
+        label(box,"开启上方的改进估计后，卡片可显示 LN、HB、Mix、RC 各部分的音符占比。",13,MUTED,false);
+        divider(box);
+        defaultOnSwitch(box,"Vibro 检测",Options.NO_VIBRO);
+        label(box,"识别高速震动谱。全谱命中时隐藏预估段位，小窗单独识别每一段。",13,MUTED,false);
+        defaultOnSwitch(box,"SV 检测",Options.NO_SV);
+        label(box,"根据滚速变化标记变速谱。",13,MUTED,false);
+
+        LinearLayout display=section(right,"游戏内显示");
+        toggle(display,"启用分析卡片",Options.ENABLED);
+        defaultOnSwitch(display,"游玩时显示难度小窗",Options.DISABLE_LIVE_DAN);
+        defaultOnSwitch(display,"观看回放时显示难度小窗",Options.DISABLE_REPLAY_DAN);
+        label(display,"当前段用 Sunny 估算，全谱用卡片上选的算法。回放时小窗跟随播放进度。",13,MUTED,false);
+        Switch settlement=setting(display,"结算时显示 OD 换算成绩",prefs.getBoolean("result",true));
+        settlement.setOnCheckedChangeListener((v,on)->prefs.edit().putBoolean("result",on).apply());
+        divider(display);
+        toggle(display,"对比原速和当前倍速的星数",Options.COMPARE);
+        toggle(display,"显示主要键型和百分比",Options.PATTERNS);
+        toggle(display,"显示曲师和谱师",Options.AUTHORS);
+        toggle(display,"显示谱面匹配和连接状态",Options.DETAILS);
+        label(display,"设置自动保存，切回游戏后生效。",13,MUTED,false);
+
+        LinearLayout windows=section(right,"窗口位置与大小");
+        label(windows,"也可以在游戏里拖动标题调整位置，拖动 ↘ 调整大小。",13,MUTED,false);
+        placement(windows,false);divider(windows);placement(windows,true);
+
+        LinearLayout playback=section(left,"App 帧率");
+        LinearLayout rates=row(playback);
+        TextView[] buttonsByRate=new TextView[ReplayFrames.TARGETS.length];
+        for(int i=0;i<buttonsByRate.length;i++){
+            int fps=ReplayFrames.TARGETS[i];
+            buttonsByRate[i]=action(rates,fps+" FPS",a.targetFps()==fps,v->{
+                a.setTargetFps(fps);
+                for(TextView button:buttonsByRate) Appearance.button(button,button==v);
+            });
+        }
+        label(playback,"只影响 App 界面和回放预览。实际帧率取决于屏幕刷新率和系统省电设置。",13,MUTED,false);
+        label(left,"在本机查看示例谱，或打开 .mc / .osu 文件分析，无需启动游戏。",13,MUTED,false);
+        LinearLayout buttons=row(left);
+        action(buttons,"打开谱面预览",false,v->a.startActivity(new Intent(a,Preview.class).putExtra("preview",true)));
+        action(buttons,"恢复默认设置",false,v->new AlertDialog.Builder(a)
+                .setTitle("恢复默认设置？")
+                .setMessage("将重置算法、选段分析、识别开关、候选排序、卡片与小窗、App 帧率、OD 和长条尾判。\n\n保留谱面、历史成绩、回放文件和缓存。")
+                .setNegativeButton("取消",null)
+                .setPositiveButton("确认恢复",(dialog,which)->restoreDefaults()).show());
+    }
+    private void restoreDefaults(){
+        // Write explicit window defaults so an already running game resets too.
+        options=new Options(null,Options.DEFAULTS);
+        prefs.edit().putString("order",options.order()).putInt("flags",options.flags).putBoolean("splitHud",true)
+            .putInt("cardX",12).putInt("cardY",500).putInt("cardScale",100)
+            .putInt("danX",990).putInt("danY",55).putInt("danScale",100)
+            .putInt("candidateModel",options.slots[0]).putBoolean("candidateByModel",false)
+            .putBoolean("candidateDesc",false).putBoolean("result",true)
+            .putInt("od",80).putBoolean("tails",true).remove("appFps").apply();
+        a.loadTargetFps();
+        refreshJudge();
+        HistoryLink.pushJudge(od,tails);
+        difficultySource=null;
+        select(0);
+        toast("已恢复默认设置，切回游戏后同步");
+    }
+    private void slots(LinearLayout row) {
+        row.removeAllViews();
+        for(int i=0;i<3;i++) {
+            int slot=i;
+            action(row,Rating.MODELS[options.slots[i]]+"  ▾",i==0,v->{
+                int selected=-1;
+                for(int n=0;n<Rating.PICKER.length;n++) {
+                    int id=Rating.PICKER[n];
+                    if(options.slots[slot]==id) selected=n;
+                }
+                LinearLayout choices=layout(false);
+                choices.setPadding(dp(18),dp(8),dp(18),dp(8));choices.setBackgroundColor(Appearance.CANVAS);
+                ScrollView scroller=new ScrollView(a);scroller.addView(choices);
+                AlertDialog dialog=new AlertDialog.Builder(a).setTitle("选择第 "+(slot+1)+" 个常用算法"+(slot==0?"  ·  默认":""))
+                        .setView(scroller).setNegativeButton("取消",null).create();
+                for(int n=0;n<Rating.PICKER.length;n++){
+                    int id=Rating.PICKER[n];
+                    LinearLayout option=layout(false);
+                    option.setPadding(dp(10),dp(6),dp(10),dp(8));
+                    Appearance.interactive(option,selected==n?Appearance.ACTIVE:Appearance.SURFACE,selected==n?CYAN:Appearance.EDGE,12);
+                    label(option,Rating.MODELS[id]+(selected==n?"    ✓":""),16,CYAN,true);
+                    label(option,Rating.GUIDE[id],14,WHITE,false);
+                    option.setOnClickListener(view->{
+                        options=options.withSlot(slot,id);SettingsReceiver.save(a,options);
+                        dialog.dismiss();slots(row);
+                    });
+                    LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(MATCH_PARENT,WRAP_CONTENT);
+                    lp.bottomMargin=dp(6);choices.addView(option,lp);
+                }
+                dialog.show();
+            });
+        }
+    }
+    private TextView requestTime,readerState,matchTime;
+    private long updated;
+    private String gameVersion;
+    private String checkTime(long time){
+        return time<=0 || time<updated?"暂无记录":java.text.DateFormat.getDateTimeInstance().format(new Date(time));
+    }
+    private void refreshConnection(){
+        if(requestTime==null) return;
+        requestTime.setText("上次收到游戏设置请求    "+checkTime(prefs.getLong("request",0)));
+        int state=prefs.getLong("readerTime",0)>=updated?prefs.getInt("readerStatus",0):0;
+        String note=GameSupport.message(state);
+        if("未找到".equals(gameVersion)) note="未找到 Malody V";
+        else if(!options.has(Options.ENABLED)) note="分析卡片已关闭，请在「卡片设置」中开启";
+        readerState.setText(note);
+        readerState.setTextColor(!"未找到".equals(gameVersion) && options.has(Options.ENABLED)
+            && (state==GameSupport.CONNECTED || state==GameSupport.MATCHED)?CYAN:Appearance.GOLD);
+        matchTime.setText("上次成功匹配谱面    "+checkTime(prefs.getLong("lastMatch",0)));
+    }
+    private void checks() {
+        LinearLayout box=section("游戏连接");
+        try {
+            android.content.pm.PackageInfo game=a.getPackageManager().getPackageInfo("me.mugzone.emiria",0);
+            gameVersion=game.versionName;
+            updated=Math.max(game.lastUpdateTime,a.getPackageManager().getPackageInfo(a.getPackageName(),0).lastUpdateTime);
+        } catch(Exception e){gameVersion="未找到";updated=Long.MAX_VALUE;}
+        label(box,"Malody V    "+gameVersion,16,WHITE,true);
+        requestTime=label(box,"",14,WHITE,false);
+        label(box,"游戏切回前台时会请求设置。进入歌曲详情并选中难度后，下方才会记录匹配时间。",14,MUTED,false);
+        divider(box);
+        label(box,"最近的选谱识别结果",16,WHITE,true);
+        readerState=label(box,"",15,CYAN,true);
+        matchTime=label(box,"",14,WHITE,false);
+        refreshConnection();
+        label(box,"这里只显示游戏和模块更新后的记录。想核对当前难度，可在「卡片设置」中开启「显示谱面匹配和连接状态」。",14,MUTED,false);
+        LinearLayout help=section("卡片怎么用");
+        label(help,"在 LSPosed 中只勾选 Malody V，安装或更新后重启游戏。\n\n卡片在主菜单自动收起，进入选谱时展开。点过「隐藏」后，双击游戏左上角即可恢复。\n\n拖动标题可以移动卡片。长按标题或收起后的小按钮，可以选谱、跟随游戏或刷新谱库。\n\n单份谱面或回放上限 4 MiB，不计音频和背景。",14,MUTED,false);
+    }
+    private final Review review;
+    private Review.Details detailA=new Review.Details(),detailB=new Review.Details();
+    private Rejudge.Detail left,right;
+    private ReplayTimeline timeline;
+    private ReplayDifficulty difficulty;
+    private ReplayStore.Analysis difficultySource;
+    private CompletableFuture<LiveSections> difficultyTask;
+    private int difficultyFlags;
+    private ReplayScreen screen;
+    private AlertDialog comparisonDialog;
+    private LinearLayout reviewPanel,statPanel,compareRow,changesRow;
+    private Review.Changes changes;
+    private TextView slot,focus,detailText,referenceText,stats,description,summaryA,summaryB,delta;
+    private SeekBar scrub;
+    private volatile int scoring,listToken;
+    private boolean manualB;
+    private int offset,historyOrder;
+    private String historyQuery="";
+    private LinearLayout row(LinearLayout parent) {
+        LinearLayout line=layout(true);parent.addView(line);return line;
+    }
+    private void files() {
+        LinearLayout box=section("历史成绩");
+        LinearLayout buttons=row(box);
+        action(buttons,"全部成绩",true,v->browse(false,offset));
+        action(buttons,"跟随最新",false,v->linked(null));
+        action(buttons,"最近 5 局",false,v->browse(false,0,false,true));
+        action(buttons,"回放缓存",false,v->browse(true,0));
+        slot=label(box,"",14,WHITE,true);
+        compareRow=row(box);
+        LinearLayout local=row(box);
+        action(local,"打开 .mrv",false,v->manual(false));
+        action(local,"全屏预览",true,v->fullscreen());
+        action(local,"清空缓存",false,v->{
+            request++;scoring++;listToken++;followLatest=false;manualB=false;replay=null;
+            closeInline();review.clear();detailA=new Review.Details();detailB=new Review.Details();
+            clearOutput();publish("已清空 App 内存缓存，游戏中的回放仍保留。");
+        });
+        report=label(box,result,13,MUTED,false);
+        retryMatch=label(box,"重新匹配谱面",15,CYAN,true);
+        retryMatch.setMinHeight(dp(44));
+        retryMatch.setOnClickListener(v->{if(replay!=null) linked(replay);});
+        retryMatch.setVisibility(replay==null?View.GONE:View.VISIBLE);
+        LinearLayout config=section("判定设置");
+        label(config,"按 osu!mania stable 的 ScoreV1 规则换算，仅供参考。游戏里的原成绩会保留。",13,MUTED,false);
+        TextView value=label(config,fmt("目标 OD  %.1f   ·   %s",od/10.,Rejudge.window(od)),15,CYAN,true);
+        SeekBar slider=new SeekBar(a);Appearance.tint(slider);slider.setMax(100);slider.setProgress(od);
+        odSlider=slider;odValue=value;
+        slider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
+            public void onProgressChanged(SeekBar v,int n,boolean user){
+                if(!user) return;
+                od=n;value.setText(fmt("目标 OD  %.1f   ·   %s",od/10.,Rejudge.window(od)));
+                prefs.edit().putInt("od",od).apply();HistoryLink.pushJudge(od,tails);score();
+            }
+            public void onStartTrackingTouch(SeekBar v){}
+            public void onStopTrackingTouch(SeekBar v){}
+        });
+        config.addView(slider,new LinearLayout.LayoutParams(MATCH_PARENT,dp(44)));
+        toggle(config,"长条尾判",0);
+        label(config,"开启后同时判定按下和松开，关闭后只看按下时机。两局对比使用相同的 OD 和长条设置，调整后同步到结算卡片。",13,MUTED,false);
+        LinearLayout out=section("换算成绩");
+        summaryA=label(out,"",16,CYAN,true);
+        summaryB=label(out,"",16,Appearance.GOLD,true);
+        delta=label(out,"",14,WHITE,true);
+        description=label(out,"",13,MUTED,false);
+        reviewPanel=section("回放时间轴");
+        difficulty=new ReplayDifficulty(a);
+        reviewPanel.addView(difficulty,new LinearLayout.LayoutParams(MATCH_PARENT,dp(30)));
+        LinearLayout transport=row(reviewPanel);
+        inlinePlay=action(transport,"▶ 播放",true,v->playInline());
+        inlineMusic=action(transport,"配乐",false,v->{
+            if(inline==null){prepareInline();return;}
+            inline.toggleMusic();
+        });
+        inlineMusic.setOnLongClickListener(v->{
+            prepareInline();if(inline!=null) inline.chooseMusic();return true;
+        });
+        action(transport,"从头",false,v->{if(inline!=null) inline.go(inline.book.start,0);else focusNote(0);});
+        action(transport,"全屏预览",false,v->fullscreen());
+        focus=label(reviewPanel,"",15,WHITE,true);
+        detailText=noteDetails();
+        referenceText=noteDetails();
+        // Reserve the same height for taps and holds. Each replay has two
+        // lines for the press/release and one for a judgement explanation.
+        focus.setLines(2);
+        focus.setAutoSizeTextTypeUniformWithConfiguration(10,15,1,android.util.TypedValue.COMPLEX_UNIT_SP);
+        timeline=new ReplayTimeline(a,this::focusNote);
+        reviewPanel.addView(timeline,new LinearLayout.LayoutParams(MATCH_PARENT,dp(548)));
+        scrub=new SeekBar(a);Appearance.tint(scrub);
+        scrub.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
+            public void onProgressChanged(SeekBar v,int n,boolean user){
+                if(user && left!=null) {
+                    int t=left.notes[0].h+n;
+                    if(inline!=null) inline.go(t,left.closest(t));
+                    else focusNote(left.closest(t));
+                }
+            }
+            boolean resume;
+            public void onStartTrackingTouch(SeekBar v){
+                if(inline==null) return;
+                resume=inline.book.playing;inline.pause();inline.tracking=true;
+            }
+            public void onStopTrackingTouch(SeekBar v){
+                if(inline==null) return;
+                inline.tracking=false;if(resume) inline.start();
+            }
+        });
+        reviewPanel.addView(scrub,new LinearLayout.LayoutParams(MATCH_PARENT,dp(36)));
+        LinearLayout step=row(reviewPanel);
+        action(step,"上一键",false,v->focusNote(review.note-1));
+        action(step,"下一键",false,v->focusNote(review.note+1));
+        action(step,"下个 ≤200",false,v->jump(2));
+        action(step,"下个 MISS",false,v->jump(5));
+        changesRow=row(reviewPanel);
+        action(changesRow,"下一处进步",false,v->jumpChange(true));
+        action(changesRow,"下一处退步",false,v->jumpChange(false));
+        label(reviewPanel,"长按「配乐」可手动选音乐。左侧数字表示相邻两组音符的间隔。亮线是正拍，细线细分到 16 分。黄线表示当前按下，粉线表示参照，断线表示松开。",13,MUTED,false);
+        statPanel=section("每列按键误差");
+        stats=label(statPanel,"",14,WHITE,false);
+        label(statPanel,"负数表示按早了，正数表示按晚了。平均误差只统计匹配到的按键，按游玩时的倍速换算。MISS 按最终判定统计。",13,MUTED,false);
+        clearOutput();
+        if(review.a!=null) score();
+        if(followLatest) linked(null);
+    }
+    private void manual(boolean compare) {
+        manualB=compare;
+        a.choose(REPLAY);
+    }
+    private void clearOutput() {
+        left=right=null;
+        difficultySource=null;difficultyTask=null;
+        if(tab!=1) return;
+        summaryA.setText("等待载入成绩");summaryB.setVisibility(View.GONE);
+        delta.setVisibility(View.GONE);description.setText("");
+        reviewPanel.setVisibility(View.GONE);statPanel.setVisibility(View.GONE);
+        timeline.clear();
+        slotsInfo();
+    }
+    private void slotsInfo() {
+        if(tab!=1) return;
+        slot.setText("已缓存 "+review.size()+" / "+Review.LIMIT+(review.a==null?"  ·  选择一条成绩开始复盘":"\n当前成绩   "+title(review.a))+
+            (review.b==null?"":"\n参照成绩   "+title(review.b)));
+        compareRow.removeAllViews();
+        if(review.a==null) return;
+        action(compareRow,review.b==null?"对比同谱成绩":"更换参照",true,v->browse(false,0,true));
+        if(review.b!=null) {
+            action(compareRow,"交换两局",false,v->use(review.b,false));
+            action(compareRow,"取消对比",false,v->{review.b=null;score();});
+        } else action(compareRow,"导入参照 .mrv",false,v->manual(true));
+    }
+    private void toast(String s){Toast.makeText(a,s,Toast.LENGTH_SHORT).show();}
+    private static String date(long time) {
+        return time<=0?"时间未知":new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss",Locale.ROOT).format(new Date(time));
+    }
+    private static String title(ReplayStore.Analysis item) {
+        return item.c.title+"  /  "+item.c.version+"   ·   "+date(item.r.scoreTime*1000L);
+    }
+    private void browse(boolean cache,int from) {
+        browse(cache,from,false);
+    }
+    private void browse(boolean cache,int from,boolean same) {
+        browse(cache,from,same,false);
+    }
+    private void browse(boolean cache,int from,boolean same,boolean latest) {
+        if(inline!=null) inline.pause();
+        String filter=same?review.a.r.md5:null;
+        LinearLayout box=layout(false);
+        box.setPadding(dp(14),dp(12),dp(14),dp(4));box.setBackgroundColor(Appearance.CANVAS);
+        TextView caption=label(box,cache?"回放缓存":"历史成绩",18,WHITE,true);
+        if(same) label(box,"选择同一难度的另一次游玩作参照，查看哪些键进步了、哪些键新增了 MISS。",14,MUTED,false);
+        LinearLayout tools=row(box);
+        EditText search=new EditText(a);
+        search.setSingleLine(true);search.setTextSize(15);
+        search.setTextColor(WHITE);search.setHintTextColor(MUTED);
+        search.setHint("搜索曲名、难度、曲师");
+        search.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(100)});
+        search.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
+        search.setText(same?"":historyQuery);
+        search.setSelection(search.length());
+        tools.addView(search,new LinearLayout.LayoutParams(0,dp(54),3));
+        tools.setVisibility(same||latest?View.GONE:View.VISIBLE);
+        LinearLayout nav=row(box);
+        if(latest) nav.setVisibility(View.GONE);
+        ScrollView list=new ScrollView(a);LinearLayout rows=layout(false);list.addView(rows);
+        box.addView(list,new LinearLayout.LayoutParams(MATCH_PARENT,0,1));
+        AlertDialog dialog=new AlertDialog.Builder(a).setView(box).setNegativeButton("关闭",null).create();
+        dialog.show();
+        dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE |
+                WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN);
+        android.util.DisplayMetrics dm=a.getResources().getDisplayMetrics();
+        dialog.getWindow().setLayout(Math.min(dp(720),dm.widthPixels),Math.min(dp(770),(int)(dm.heightPixels*.9)));
+        class Browser {
+            boolean inCache;
+            final Runnable refresh=()->{if(dialog.isShowing()) show(inCache,0);};
+            void controls(){
+                while(tools.getChildCount()>1) tools.removeViewAt(1);
+                action(tools,"清除",false,v->search.setText(""));
+                action(tools,new String[]{"最近 ▾","曲名 ↑","曲名 ↓"}[historyOrder],historyOrder!=0,v->{
+                    new AlertDialog.Builder(a).setTitle("成绩排序")
+                        .setSingleChoiceItems(new String[]{"最近成绩优先","曲名升序","曲名降序"},historyOrder,(d,i)->{
+                            d.dismiss();historyOrder=i;offset=0;controls();show(inCache,0);
+                        }).show();
+                });
+            }
+            void show(boolean cached,int page) {
+                search.removeCallbacks(refresh);
+                inCache=cached;
+                final String term=same||latest?"":search.getText().toString().trim();
+                final int sort=same||latest?0:historyOrder;
+                if(!same && !latest) historyQuery=term;
+                int token=++listToken;
+                rows.removeAllViews();nav.removeAllViews();list.scrollTo(0,0);
+                action(nav,same?"同谱记录":"游戏记录",!cached,v->show(false,0));
+                action(nav,"已缓存 "+review.size(),cached,v->show(true,0));
+                if(cached){
+                    List<ReplayStore.Analysis> recent=review.recent();
+                    String[] words=ReplayStore.fold(term).split("\\s+");
+                    recent.removeIf(item->(same && !filter.equalsIgnoreCase(item.r.md5)) ||
+                        (!term.isEmpty() && !new ReplayStore.Title(item.c).has(words)));
+                    if(sort!=0) {
+                        java.text.Collator collator=java.text.Collator.getInstance(Locale.CHINA);
+                        collator.setStrength(java.text.Collator.PRIMARY);
+                        recent.sort((u,v)->ReplayStore.titleOrder(u.c.title,v.c.title,sort,collator));
+                    }
+                    caption.setText("回放缓存   ·   "+recent.size()+" 条");
+                    if(recent.isEmpty()) label(rows,"没有符合条件的缓存记录",14,WHITE,false);
+                    for(ReplayStore.Analysis item:recent) {
+                        Replay r=item.r;
+                        entry(null,item,r.id,item.c.title,item.c.version,r.scoreTime*1000L,r.score,r.acc,r.rate,"");
+                    }
+                    label(rows,"缓存保留在内存中，最多 8 份。大文件会先淘汰较早的记录，保留当前和参照成绩。",14,MUTED,false);
+                    return;
+                }
+                caption.setText(same?"正在查找同一谱面的记录…":
+                        (sort!=0 || !term.isEmpty()?"正在检索全库，首次建立索引需要一点时间…":"正在读取历史成绩…"));
+                worker.execute(()->{
+                    if(token!=listToken) return;
+                    try {
+                        ReplayStore.Page data=HistoryLink.page(page,filter,term,sort);
+                        a.runOnUiThread(()->{
+                            if(token!=listToken || !dialog.isShowing() || a.isDestroyed()) return;
+                            if(same && (review.a==null || !filter.equalsIgnoreCase(review.a.r.md5))) {
+                                dialog.dismiss();toast("当前谱面已改变，请重新选择参照");return;
+                            }
+                            int start=data.offset;
+                            if(latest) {
+                                caption.setText("最近 "+Math.min(5,data.rows.size())+" 局  ·  按保存时间");
+                                for(ReplayStore.Row r:data.rows.subList(0,Math.min(5,data.rows.size())))
+                                    entry(r,null,r.id,r.title,r.difficulty,r.when,r.points,r.acc,r.rate,r.problem);
+                                return;
+                            }
+                            if(!same) offset=start;
+                            caption.setText((same?"同谱成绩":"历史成绩")+fmt("  ·  %d 条",data.total)+
+                                (data.total>8?fmt("    第 %d / %d 页",1+start/8,(data.total+7)/8):""));
+                            if(start>0) action(nav,"上一页",false,v->show(false,start-8));
+                            if(start+8<data.total) action(nav,"下一页",false,v->show(false,start+8));
+                            if(!same && data.total==0) label(rows,"没有符合条件的成绩，试试缩短关键词。",15,WHITE,false);
+                            if(same && (data.total==0 || data.total==1 && data.rows.get(0).id.equals(review.a.r.id)))
+                                label(rows,"还没有其他同谱成绩。可以再打一局，或导入同一张谱的回放。",15,CYAN,false);
+                            for(ReplayStore.Row r:data.rows) entry(r,null,r.id,r.title,r.difficulty,r.when,r.points,r.acc,r.rate,r.problem);
+                        });
+                    } catch(Exception e) {
+                        a.runOnUiThread(()->{
+                            if(token!=listToken || !dialog.isShowing()) return;
+                            caption.setText("历史成绩");
+                            label(rows,reason(e)+"。可以切换到已缓存记录或手动导入文件。",15,MUTED,false);
+                        });
+                    }
+                });
+            }
+            void entry(ReplayStore.Row row,ReplayStore.Analysis item,String id,String name,String diff,long when,int points,double acc,double rate,String error) {
+                boolean active=review.a!=null && id.equals(review.a.r.id),other=review.b!=null && id.equals(review.b.r.id);
+                LinearLayout card=layout(false);card.setBackground(bg(active?Appearance.ACTIVE:other?0xff45382c:Appearance.SURFACE,12));
+                card.setPadding(dp(12),dp(5),dp(12),dp(5));
+                LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(MATCH_PARENT,WRAP_CONTENT);
+                lp.topMargin=dp(8);rows.addView(card,lp);
+                label(card,(active?"当前   ":other?"参照   ":"")+(name.isEmpty()?"未匹配谱面":name)+(diff.isEmpty()?"":"  /  "+diff),15,WHITE,true);
+                label(card,date(when)+(id.isEmpty()?"":fmt("    %,d    %.4f%%    %.2f×",points,acc,rate))+
+                    (item==null && review.contains(id)?"   ·   已缓存":""),13,MUTED,false);
+                if(!error.isEmpty()){label(card,error,13,Appearance.GOLD,false);return;}
+                LinearLayout line=row(card);
+                if(!same || active) action(line,active?"当前成绩":"查看成绩",active,v->{dialog.dismiss();open(row,item,false);});
+                String hash=item!=null?item.r.md5:row.hash;
+                if(review.a!=null && !active && hash.equalsIgnoreCase(review.a.r.md5))
+                    action(line,other?"参照成绩":"设为参照",other || same,v->{dialog.dismiss();open(row,item,true);});
+            }
+        }
+        Browser browser=new Browser();
+        if(!same && !latest) {
+            browser.controls();
+            search.addTextChangedListener(new android.text.TextWatcher(){
+                public void beforeTextChanged(CharSequence s,int start,int count,int after){}
+                public void onTextChanged(CharSequence s,int start,int before,int count){}
+                public void afterTextChanged(android.text.Editable content){
+                    listToken++;offset=0;
+                    search.removeCallbacks(browser.refresh);search.postDelayed(browser.refresh,320);
+                }
+            });
+            search.setOnEditorActionListener((v,action,event)->{
+                if(action!=android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH) return false;
+                android.view.inputmethod.InputMethodManager ime=(android.view.inputmethod.InputMethodManager)
+                    a.getSystemService(Context.INPUT_METHOD_SERVICE);
+                ime.hideSoftInputFromWindow(v.getWindowToken(),0);
+                browser.show(browser.inCache,0);return true;
+            });
+        }
+        if(same) comparisonDialog=dialog;
+        dialog.setOnDismissListener(d->{
+            if(comparisonDialog==dialog) comparisonDialog=null;
+            listToken++;search.removeCallbacks(browser.refresh);
+        });
+        browser.show(cache,from);
+    }
+    private ReplayPlayback inline;
+    private TextView inlinePlay,inlineMusic;
+    private void prepareInline() {
+        if(inline!=null || left==null || review.a==null) return;
+        request++;
+        inline=new ReplayPlayback(a,review.a,left,review.note,worker){
+            @Override void update(){
+                if(inline!=this || left!=notes) return;
+                if(review.note!=selected) describeNote(selected);
+                difficulty.seek(book.position);
+                timeline.follow(selected,book.position);
+                if(!tracking) scrub.setProgress(book.position-notes.notes[0].h);
+            }
+        };
+        inline.play=inlinePlay;inline.music=inlineMusic;
+        inline.loadMusic(null);
+    }
+    private void playInline(){
+        request++;
+        prepareInline();
+        if(inline==null) return;
+        if(inline.book.playing) inline.pause();else inline.start();
+    }
+    private void closeInline(){
+        if(inline==null) return;
+        inline.closePlayback();inline=null;inlineMusic.setText("配乐");
+    }
+    private void fullscreen() {
+        if(left==null || review.a==null){toast("请先打开可换算成绩的 4K 回放");return;}
+        if(screen!=null) return;
+        closeInline();
+        request++;
+        screen=new ReplayScreen(a,review.a,left,right,right==null?1:review.b.r.rate,review.note,worker,difficultyTask,
+            i->{screen=null;if(!a.isDestroyed() && !a.isFinishing()) focusNote(i);});
+        screen.show();
+    }
+    void paused(){if(screen!=null) screen.pause();if(inline!=null) inline.pause();}
+    void destroy(){prefs.unregisterOnSharedPreferenceChangeListener(changed);request++;scoring++;listToken++;closeInline();if(screen!=null) screen.dismiss();}
+    void resumed() {
+        refreshJudge();
+        if(screen!=null) return;
+        if(tab==1 && followLatest) {
+            if(inline==null) linked(null);
+            else refreshAfterPlayback();
+        }
+        if(tab==2) select(2);
+    }
+    // Keep paused audio (including a manually chosen track) on the same play.
+    // A newly saved play must still take over when following the game.
+    private void refreshAfterPlayback(){
+        int token=++request;
+        ReplayPlayback paused=inline;
+        worker.execute(()->{
+            if(request!=token) return;
+            try {
+                ReplayStore.Analysis latest=HistoryLink.request(null);
+                a.runOnUiThread(()->{
+                    if(request!=token || tab!=1 || inline!=paused || !followLatest || a.isDestroyed()) return;
+                    if(!latest.r.id.equals(paused.source.r.id)) accept(latest,false,true);
+                });
+            } catch(Exception e) {
+                a.runOnUiThread(()->{
+                    if(token==request && tab==1 && inline==paused && !a.isDestroyed())
+                        publish("暂时无法刷新最近成绩，已保留当前回放。");
+                });
+            }
+        });
+    }
+    private String reason(Exception e) {
+        if(e instanceof Chart.TooLarge) return "所选文件超过 4 MiB 上限";
+        return e.getClass()==java.io.IOException.class && e.getMessage()!=null?e.getMessage():"无法读取，请检查文件和游戏连接";
+    }
+    private void publish(String s){
+        result=s;
+        if(tab==1){
+            report.setText(s);
+            retryMatch.setVisibility(replay==null || s.startsWith("正在")?View.GONE:View.VISIBLE);
+        }
+    }
+    private void open(ReplayStore.Row row,ReplayStore.Analysis item,boolean compare) {
+        if(item==null) item=review.get(row.id);
+        if(item!=null) use(item,compare);
+        else load(()->HistoryLink.open(row),compare,false,null);
+    }
+    private void linked(Replay manual) {
+        Chart cached=manual==null?null:review.matchingChart(manual);
+        load(()->{
+            if(cached!=null) {
+                manual.decode(cached);
+                return new ReplayStore.Analysis(manual,cached);
+            }
+            return HistoryLink.request(manual);
+        },manual!=null && manualB,manual==null,manual);
+    }
+    private void load(Callable<ReplayStore.Analysis> task,boolean compare,boolean automatic,Replay manual) {
+        closeInline();
+        int id=++request;
+        followLatest=automatic;
+        publish(manual==null?"正在读取成绩并匹配谱面…":"正在查找回放对应的谱面…");
+        worker.execute(()->{
+            if(id!=request) return;
+            try {
+                ReplayStore.Analysis item=task.call();
+                a.runOnUiThread(()->{
+                    if(id==request && !a.isDestroyed()) accept(item,compare,automatic);
+                });
+            } catch(Exception e) {
+                a.runOnUiThread(()->{
+                    if(id!=request || a.isDestroyed()) return;
+                    android.util.Log.w("InsightCard","History request failed "+e.getClass().getSimpleName());
+                    publish(reason(e)+(manual!=null?"。请确认游戏里有原谱，再点「重新匹配谱面」。":"")+
+                        (review.a==null?"":"  ·  保留上次分析"));
+                });
+            }
+        });
+    }
+    private void use(ReplayStore.Analysis item,boolean compare) {
+        request++;accept(item,compare,false);
+    }
+    private void accept(ReplayStore.Analysis item,boolean compare,boolean automatic) {
+        try {
+            ReplayStore.Analysis previous=review.a;
+            review.select(item,compare);
+            // A pending "latest" request can finish after the cached list was drawn.
+            if(previous!=review.a && comparisonDialog!=null && comparisonDialog.isShowing()) {
+                comparisonDialog.dismiss();
+                toast("当前成绩已改变，请重新选择参照");
+            }
+            followLatest=automatic;replay=null;manualB=false;
+            publish(review.b!=null?"两局分别按游玩时的倍速换算。":
+                (automatic?"自动跟随最新一局。":"点「跟随最新」恢复自动跟随。")+"点「最近 5 局」可切换记录。");
+            score();
+        } catch(Exception e){publish(reason(e));}
+    }
+    void read(int code,Uri uri) {
+        if(code==ReplayPlayback.AUDIO){
+            if(screen!=null) screen.loadMusic(uri);else if(inline!=null) inline.loadMusic(uri);
+            return;
+        }
+        if(code!=REPLAY) return;
+        followLatest=false;
+        if(tab!=1) select(1);
+        int id=++request;
+        replay=null;boolean compare=manualB;
+        publish("正在检查文件类型…");
+        worker.execute(()->{
+            try {
+                byte[] bytes=a.importFile(uri,true);
+                Replay parsed=new Replay(bytes);
+                parsed.identity();
+                a.runOnUiThread(()->{
+                    if(id!=request || a.isDestroyed()) return;
+                    ReplayStore.Analysis cached=review.get(parsed.id);
+                    if(cached!=null) use(cached,compare);
+                    else {replay=parsed;linked(parsed);}
+                });
+            } catch(Exception e) {
+                a.runOnUiThread(()->{
+                    if(id==request && !a.isDestroyed()) {
+                        String message=reason(e);
+                        toast(message);publish(message+(review.a==null?"":"  ·  保留上次分析"));
+                    }
+                });
+            }
+        });
+    }
+    private void score() {
+        closeInline();
+        int token=++scoring,target=od;boolean useTail=tails;
+        final ReplayStore.Analysis first=review.a,second=review.b;
+        if(tab!=1 || first==null) return;
+        slotsInfo();summaryA.setText("正在换算成绩…");summaryB.setVisibility(View.GONE);
+        delta.setVisibility(View.GONE);description.setText("");
+        left=right=null;
+        reviewPanel.setVisibility(View.GONE);statPanel.setVisibility(View.GONE);
+        Review.Details aCache=detailA,bCache=detailB;
+        worker.execute(()->{
+            if(token!=scoring) return;
+            try {
+                Rejudge.Detail x=aCache.load(first,target,useTail);
+                if(token!=scoring) return;
+                Rejudge.Detail y=bCache.load(second,target,useTail);
+                a.runOnUiThread(()->{
+                    if(token!=scoring || tab!=1 || a.isDestroyed()) return;
+                    render(x,y,target,useTail);
+                });
+            } catch(Exception e) {
+                a.runOnUiThread(()->{
+                    if(token!=scoring || tab!=1 || a.isDestroyed()) return;
+                    summaryA.setText(reason(e));
+                });
+            }
+        });
+    }
+    private static String line(String name,Rejudge j,double rate) {
+        int[] n=j.counts;
+        return fmt("%s    %,d    ·    ACC %.4f%%    ·    %.2f×\nMAX %d    300 %d    200 %d    100 %d    50 %d    MISS %d",
+            name,j.score,j.accuracy,rate,n[0],n[1],n[2],n[3],n[4],n[5]);
+    }
+    private static String original(String name,Replay r) {
+        return fmt("%s  原成绩   %,d   ·   ACC %.4f%%   ·   %d 连击   ·   暂停恢复 %d 次",name,r.score,r.acc,r.combo,r.pauses)
+            +(r.transformed()?"   ·   变换未核对":"");
+    }
+    private static String lanes(String name,Rejudge.Detail d) {
+        StringBuilder s=new StringBuilder();
+        for(int k=0;k<4;k++) {
+            int count=d.matched[k];
+            s.append(fmt("%s  第 %d 列   ·   %s   ·   MISS %d\n",name,k+1,
+                count==0?"无匹配按键":fmt("均值 %+.1f    绝对均值 %.1f ms",d.sum[k]/count,d.absolute[k]/count),d.missed[k]));
+        }
+        return s.toString().trim();
+    }
+    private TextView noteDetails() {
+        TextView t=label(reviewPanel,"",15,WHITE,true);
+        t.setAutoSizeTextTypeUniformWithConfiguration(10,15,1,android.util.TypedValue.COMPLEX_UNIT_SP);
+        t.setBackground(bg(Appearance.INSET,8));
+        t.setPadding(dp(10),dp(6),dp(10),dp(6));
+        t.setLayoutParams(new LinearLayout.LayoutParams(MATCH_PARENT,WRAP_CONTENT));
+        return t;
+    }
+    private void render(Rejudge.Detail x,Rejudge.Detail y,int target,boolean useTail) {
+        left=x;right=Review.aligned(review.a,review.b)?y:null;
+        // Fixed dp/sp bounds prevent autosizing itself from moving the timeline.
+        float sp=a.getResources().getDisplayMetrics().scaledDensity;
+        focus.setHeight(Math.round(42*sp)+dp(12));
+        int lines=useTail && review.a.c.holds>0?3:2;
+        int height=Math.round(lines*21*sp)+dp(12+3*lines);
+        detailText.setHeight(height);
+        referenceText.setHeight(height);
+        referenceText.setVisibility(right==null?View.GONE:View.VISIBLE);
+        Replay r=review.a.r;
+        changes=right==null?null:new Review.Changes(x.grade,right.grade);
+        changesRow.setVisibility(changes==null?View.GONE:View.VISIBLE);
+        summaryA.setText(fmt("OD %.1f   ·   %s\n",target/10.,useTail?"按下和松开都判定":"只判定按下")+line("当前",x.result,r.rate));
+        description.setText(original("当前",r));
+        stats.setText(lanes("当前",x));
+        if(y!=null) {
+            Replay t=review.b.r;
+            summaryB.setVisibility(View.VISIBLE);delta.setVisibility(View.VISIBLE);
+            summaryB.setText(line("参照",y.result,t.rate));
+            if(changes==null) delta.setText("存在未确认的变换，仅并列展示。时间轴显示当前成绩。");
+            else delta.setText(fmt("当前相比参照    分数 %+,d    ACC %+.4f 个百分点    MISS %+d\n"+
+                    "判定提升 %d 键，其中挽回 %d 个 MISS\n判定下降 %d 键，其中新增 %d 个 MISS",
+                x.result.score-y.result.score,x.result.accuracy-y.result.accuracy,x.result.counts[5]-y.result.counts[5],
+                changes.better,changes.recovered,changes.worse,changes.lost)+
+                (Math.abs(r.rate-t.rate)>.0001?"\n两次倍率不同，时间轴已按同一谱面位置对齐。":""));
+            description.append("\n"+original("参照",t));
+            stats.append("\n\n"+lanes("参照",y));
+        }
+        reviewPanel.setVisibility(View.VISIBLE);statPanel.setVisibility(View.VISIBLE);
+        if(difficultySource!=review.a || difficultyFlags!=options.liveFlags()){
+            difficultyFlags=options.liveFlags();
+            difficultySource=review.a;
+            difficultyTask=ReplayDifficulty.prepare(review.a,worker,difficultyFlags);
+        }
+        difficulty.bind(difficultyTask);
+        timeline.bind(review.a.c,x,right,r.rate,right==null?1:review.b.r.rate);
+        scrub.setMax(Math.max(1,x.notes[x.notes.length-1].h-x.notes[0].h));
+        focusNote(review.note);
+    }
+    private static String time(int ms) {
+        return (ms<0?"−":"")+fmt("%02d:%02d.%03d",Math.abs(ms)/60000,Math.abs(ms)/1000%60,Math.abs(ms)%1000);
+    }
+    private static String error(double value) {
+        if(!Double.isFinite(value)) return "未匹配";
+        return fmt("%+.1f ms",value)+(value<0?" 早":value>0?" 晚":"");
+    }
+    private static String input(int note,double offset,double rate) {
+        return Double.isFinite(offset)?time((int)Math.round(note+offset*rate))+"  "+error(offset):"未匹配";
+    }
+    private static String inspect(String name,Rejudge.Detail d,int i,double rate) {
+        String reason=d.reason(i);
+        return name+"   "+Rejudge.NAMES[d.grade[i]]+"    按下 "+input(d.notes[i].h,d.head[i],rate)+
+            (d.tails && d.notes[i].hold?"\n松开 "+(d.invalidEnd[i]?"无有效松键":input(d.notes[i].t,d.release[i],rate)):"")+
+            (reason.isEmpty()?"":"\n"+reason);
+    }
+    private void focusNote(int index) {
+        if(left==null) return;
+        int i=Math.max(0,Math.min(left.notes.length-1,index));
+        if(inline!=null){
+            inline.pause();inline.go(left.notes[i].h,i);
+        }
+        describeNote(i);
+        difficulty.seek(left.notes[i].h);
+        timeline.focus(i);scrub.setProgress(left.notes[i].h-left.notes[0].h);
+    }
+    private void describeNote(int i) {
+        review.note=i;
+        Rework.Note n=left.notes[i];
+        Chart c=review.a.c;
+        int before=left.lower(n.h)-1;
+        String rhythm=c.snap(n.h);
+        if(!c.beats.isEmpty()) {
+            Chart.Beat beat=c.beats.get(c.segment(n.h+.999));
+            rhythm+=fmt("    ·    BPM %.1f",60000/beat.ms);
+            if(before>=0) {
+                int start=left.notes[before].h;
+                rhythm+="    ·    距上一组 "+c.interval(start,n.h)+fmt("（%d ms）",n.h-start);
+            }
+        }
+        focus.setText(fmt("%s    ·    第 %d 列    ·    %d / %d\n%s",time(n.h)+(n.hold?" – "+time(n.t):""),n.k+1,i+1,left.notes.length,rhythm));
+        detailText.setText(inspect("当前",left,i,review.a.r.rate));
+        if(right!=null) referenceText.setText(inspect("参照",right,i,review.b.r.rate));
+    }
+    private void jumpChange(boolean improved) {
+        if(changes==null || left==null) return;
+        int i=changes.next(review.note,improved);
+        if(i>=0) focusNote(i);
+        else toast(improved?"没有判定提升的键":"没有判定下降的键");
+    }
+    private void jump(int minimum) {
+        if(left==null) return;
+        int index=left.next(review.note,minimum);
+        if(index<0) toast(minimum==5?"当前没有 MISS":"当前没有 200 及以下判定");
+        else focusNote(index);
+    }
+}

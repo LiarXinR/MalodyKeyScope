@@ -1,0 +1,44 @@
+KeyScope 谱面分析 1.0.0-preview
+Independent, unofficial Android adaptation for Malody V.
+Not affiliated with or endorsed by Malody, Malody Insight or the authors below.
+
+Desktop reference and adapted replay/analysis logic
+Malody Insight (MalodyV 卡片视图 v2.8.10)
+Copyright (c) 2026 Malody Insight contributors. See LICENSE-Insight.txt.
+
+osu!mania Toolkit by Leo_Black, 1.1.4, 8050a73e4b29f2aa07b7bb7a43f1604682dc0151
+https://github.com/LeoBlackMT/nonebot-plugin-osumania-toolkit
+Ported conversion, estimator, model and calibration code. See LICENSE-Toolkit.txt.
+
+ManiaMapAnalyser by Leo_Black, cd8b1813caf44d69742c322ff52b3a33732c7288
+https://github.com/LeoBlackMT/osumania_map_analyser
+Offline JavaScript estimators, pattern and scroll-speed analysis adapted for QuickJS.
+See ManiaMapAnalyser-LICENSE.txt.
+
+ManiaLiveDan by MiraiFx
+https://github.com/M1ra1Fx/ManiaLiveDan
+Adaptive segmentation, rank tables, local Vibro detection and full-map length corrections.
+Includes adapted ManiaMapAnalyser code. Android adds indexed time slicing.
+See ManiaLiveDan-LICENSE.txt and ManiaMapAnalyser-LICENSE.txt.
+
+Companella by Leinadix
+https://github.com/leyna64/companella
+See Companella-LICENSE.txt. The decision trees in DanTrees.java are converted from
+the Toolkit dan_model.onnx, SHA-256 c84d2da573fadbe75f867329e2b426edf88db21dd01a99947d94a69b65e69171.
+
+Etterna MinaCalc 515 (86c0a98133b6c6ce278ce6afd5f9bdbb0fbc4396), modified for ARM64.
+https://github.com/etternagame/etterna
+See Etterna-LICENSE.txt.
+
+QuickJS by Fabrice Bellard and Charlie Gordon
+https://bellard.org/quickjs/
+See QuickJS-LICENSE.txt.
+
+Additional algorithm credits from the upstream projects
+Sunny Rework by sunnyxxy — https://github.com/sunnyxxy/Star-Rating-Rebirth
+Prelude / Interlude — https://github.com/YAVSRG/YAVSRG
+Daniel — https://thebagelofman.github.io/Daniel/
+malody2osu — https://github.com/Jakads/malody2osu
+
+Android module API (provided at runtime, not bundled)
+https://github.com/libxposed/api

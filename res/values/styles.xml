@@ -1,0 +1,9 @@
+<resources>
+    <style name="KeyScope" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#0A1019</item>
+        <item name="android:colorAccent">#69E4C0</item>
+        <item name="android:colorPrimary">#141E2B</item>
+        <item name="android:colorPrimaryDark">#0A1019</item>
+        <item name="android:navigationBarColor">#0A1019</item>
+    </style>
+</resources>
