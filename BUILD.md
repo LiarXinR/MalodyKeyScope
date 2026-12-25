@@ -17,10 +17,11 @@
 .\build.ps1 -Ndk 'C:\Android\android-ndk-r27d'
 python -B tests/check_apk.py
 node tests/test_analysis.cjs
+python -B tests/test_rating_cache.py
 ```
 
-生成 `KeyScope-1.0.0-preview-debug.apk`。构建时会检查签名、ARM64、16 KiB 对齐、模块入口和作用域。自行构建的调试包不能覆盖公开发布的签名包。
+生成 `KeyScope-1.0.1-preview-debug.apk`。构建时会检查签名、ARM64、16 KiB 对齐、模块入口和作用域。自行构建的调试包不能覆盖公开发布的签名包。
 
 算法测试使用 Node.js 22.12 及以上。常规构建使用仓库中的 `native/analysis.js`，不需要在线下载模型。要对照上游重新测试分段，请将 [ManiaMapAnalyser 对应提交](https://github.com/LeoBlackMT/osumania_map_analyser/tree/cd8b1813caf44d69742c322ff52b3a33732c7288) 的源码放到 `build/mma` 下，确认有 `build/mma/ManiaMapAnalyser by Leo_Black/js`，再执行 `node tests/test_live.mjs`。更新 JS 包时还需要 esbuild 和 `python engine/bundle.py`。
 
-`tests/test_library.py` 依赖本地 Gradle 缓存中的 Gson 2.10.1。部分交叉验证脚本依赖另外准备的 PC 版 MalodyV 卡片视图 v2.8.10、上游模型和工具，这些文件未随仓库分发。
+`tests/test_library.py` 和 `tests/test_rating_cache.py` 依赖本地 Gradle 缓存中的 Gson 2.10.1。部分交叉验证脚本依赖另外准备的 PC 版 MalodyV 卡片视图 v2.8.10、上游模型和工具，这些文件未随仓库分发。

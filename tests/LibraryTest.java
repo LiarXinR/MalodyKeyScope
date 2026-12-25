@@ -7,7 +7,14 @@ import java.util.*;
 import java.util.function.BooleanSupplier;
 
 class Analyser {
-    static Rating compute(Chart c,double speed,int algorithm,boolean patterns,boolean window){
+    static final java.util.concurrent.CountDownLatch started=new java.util.concurrent.CountDownLatch(1);
+    static final java.util.concurrent.CountDownLatch release=new java.util.concurrent.CountDownLatch(1);
+    static Rating ready(String contentId,double speed,int algorithm,boolean window,boolean composition,boolean patterns){return null;}
+    static Rating compute(Chart c,double speed,int algorithm,boolean patterns,boolean window,boolean composition){
+        if(c.version.startsWith("slow/") && algorithm==1){
+            started.countDown();
+            try {release.await();}catch(InterruptedException e){Thread.currentThread().interrupt();}
+        }
         return Rating.compute(c,speed,algorithm);
     }
 }
@@ -16,6 +23,8 @@ class Panel {
     boolean savedSort,savedDesc,byModel,desc;
     void saveSort(boolean method,boolean reversed){savedSort=method;savedDesc=reversed;}
     int activeModel(){return model;}
+    boolean lnComposition(){return false;}
+    void menuProgress(double speed,int done,int total){}
     boolean windowLn(){return false;}
     boolean detectVibro(){return true;}
     static final double[] RATES={1};
@@ -71,6 +80,11 @@ public class LibraryTest {
     public static void main(String[] args) throws Exception {
         Path dir=Paths.get(args[0]);
         File a=create(dir,"a/hard",1000),b=create(dir,"a/easy",3000),c=create(dir,"b/only",2000);
+        File fastPick=null;
+        for(int i=0;i<20;i++){
+            fastPick=create(dir,"slow/"+i,2100+i);
+            Files.writeString(fastPick.toPath(),"\n96,0,500,1,0\n160,0,1000,1,0",StandardOpenOption.APPEND);
+        }
         Library lib=new Library(panel,dir.toFile());
         try {
             lib.resume();
@@ -187,6 +201,22 @@ public class LibraryTest {
             lib.selected("absent/other.osu");
             lib.selected("a/easy.osu");
             await(()->panel.scans>scanned && panel.chart!=null && panel.chart.version.equals("a/easy"));
+            // Force a full candidate batch to stall. Picking a chart must still run
+            // immediately, and a completed stale batch must not repaint the new menu.
+            panel.model=1;
+            lib.selected("slow/0.osu");
+            await(()->panel.chart!=null && panel.chart.version.equals("slow/0"));
+            lib.back();
+            await(()->Analyser.started.getCount()==0 && panel.menu.size()==20);
+            lib.load(fastPick,true);
+            await(()->panel.chart!=null && panel.chart.version.equals("slow/19"));
+            panel.model=0;
+            lib.back();
+            Analyser.release.countDown();
+            await(()->panel.menu.size()==20 && panel.menu.stream().allMatch(d->d.algorithm==0));
+            if(panel.menu.stream().anyMatch(d->!Double.isFinite(d.star)))
+                throw new AssertionError("missing score after switching");
+            System.out.println("PASS: chart pick bypasses blocked estimators, stale results discarded for 20 difficulties");
             System.out.println("PASS: unobserved download, duplicate names, moved folder, late scan after song switch");
             System.out.println("PASS: Library scan, exact change, back, follow, refresh during OPEN, play/home and resume");
         } finally {lib.close();}

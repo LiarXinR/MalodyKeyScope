@@ -6,7 +6,7 @@ import java.util.*;
 /** Keep only menu metadata, never a whole folder's note arrays. */
 final class Difficulty {
     final File file;
-    final String version,problem;
+    final String version,problem,contentId;
     String rank="";
     double numeric=Double.NaN;
     int algorithm=-1;
@@ -34,12 +34,21 @@ final class Difficulty {
     }
 
     Difficulty(File file,Chart c,String problem) {
-        this.file=file;
+        this.file=file;contentId=c.contentId;
         this.problem=problem;
         keys=c.keys;
         version=c.version.trim().isEmpty()?file.getName():c.version.trim();
         int duration=problem!=null?0:c.rows.isEmpty()?c.last-c.first:c.rows.lastKey()-c.rows.firstKey();
         density=duration>0?c.notes*1000./duration:Double.POSITIVE_INFINITY;
+    }
+    void apply(Rating rating,int model,double speed,boolean ln,boolean detect) {
+        algorithm=model;rate=speed;window=ln;detectVibro=detect;
+        star=numeric=Double.NaN;fallback=false;
+        if(rating==null){rank="暂无段位";return;}
+        if(rating.vibro && detect){rank="VIBRO";return;}
+        star=rating.star;numeric=rating.numeric;starSource=rating.starSource();
+        rank=rating.rank.isEmpty()?"暂无段位":rating.rank;
+        fallback=model!=0 && (rating.model.contains("→ Sunny") || rating.model.startsWith("Sunny"));
     }
     String label() {
         String stats=problem!=null?problem:keys+"K  ·  "+

@@ -21,4 +21,4 @@ with tempfile.TemporaryDirectory(dir=root/'build') as folder:
         '--alias:mma=./'+target.relative_to(root).as_posix(),'--bundle','--target=es2022','--charset=ascii',
         '--outfile=native/analysis.js'],cwd=root,check=True)
     out=root/'native/analysis.js'
-    out.write_bytes(out.read_bytes().replace(target.relative_to(root).as_posix().encode(),b'build/mma/ManiaMapAnalyser by Leo_Black/js'))
+    out.write_bytes(out.read_bytes().replace(target.parent.relative_to(root).as_posix().encode(),b'build/mma/ManiaMapAnalyser by Leo_Black'))

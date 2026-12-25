@@ -45,3 +45,33 @@ assert.ok(Math.max(...map.filter(s=>s[0]>=22000).map(s=>+s[2]))>+map[0][2]);
 console.log("PASS: rising local difficulty, rate-adjusted clock and descending pattern amounts");
 console.log("PASS: 9 MMA estimators, 4/6/7K, speed, SunnyWindow, Mixed routing, relative pattern bars");
 
+// A cached request must match fresh evaluation, including LN thresholds and
+// fallback labels. The host reuses the separately retained 128-point curve.
+let comparisons=0;
+for(const [k,models] of [[4,["Sunny","Mixed","Azusa","Roxy","Daniel","Companella","XDC1"]],
+                         [6,["Sunny","Mixed"]],[7,["Sunny","Mixed","Polaris","Proj7k"]]]){
+    for(const ln of [false,true]) for(const rate of [1,1.25]){
+        const t=chart(k,ln,420), opts={comp:6.21,windowLN:true,composition:ln};
+        const fresh=n=>insight(t,n,rate,JSON.stringify(opts),false).split("\t");
+        const [mixed,shared,sunny]=insight(t,"Mixed",rate,JSON.stringify({...opts,cache:true}),false).split("\x1e");
+        assert.deepEqual(mixed.split("\t"),fresh("Mixed"));
+        const restore=row=>{
+            const fields=row.split("\t");
+            assert.equal(fields[5],"");
+            fields[5]=mixed.split("\t")[5];
+            return fields;
+        };
+        assert.deepEqual(restore(sunny),fresh("Sunny"));
+        const reuse=JSON.parse(shared);
+        assert.equal(reuse.base.graph,null);
+        for(const n of models) {
+            const [row]=insight(t,n,rate,JSON.stringify({...opts,cache:true,reuse}),false).split("\x1e");
+            assert.deepEqual(restore(row),fresh(n),[k,n,ln,rate].join("/"));
+            comparisons++;
+        }
+        const detail=insight(t,"Sunny",rate,JSON.stringify(opts),true).split("\t");
+        assert.deepEqual(insight(t,"#patterns",1,"{}",false).split("\t"),[detail[3],detail[9]]);
+    }
+}
+console.log("PASS: "+comparisons+" cached/fresh comparisons, Sunny side result and pattern-only enrichment");
+

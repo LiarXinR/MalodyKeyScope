@@ -1,5 +1,9 @@
 param([string]$Sdk = $env:ANDROID_HOME, [string]$Ndk = "$PSScriptRoot\build\android-ndk-r27d")
 $ErrorActionPreference='Stop'
+[xml]$manifest=Get-Content -LiteralPath "$PSScriptRoot\AndroidManifest.xml" -Raw -Encoding utf8
+$version=$manifest.manifest.GetAttribute('versionName','http://schemas.android.com/apk/res/android')
+$notes=Get-Content -LiteralPath "$PSScriptRoot\CHANGELOG.md" -Encoding utf8 | Where-Object { $_ -like '## *' } | Select-Object -First 1
+if (!$version -or $notes -cne "## $version") {throw 'Update the first CHANGELOG.md entry to match versionName.'}
 if (!$Sdk) { throw 'Set ANDROID_HOME or pass -Sdk' }
 $bt = Join-Path $Sdk 'build-tools\36.1.0'
 $platform = Join-Path $Sdk 'platforms\android-36\android.jar'
@@ -34,7 +38,7 @@ try {
     Invoke-BuildTool jar @('u0f',"$out\raw.apk",'-C',$out,'lib/arm64-v8a/libinsightscene.so','-C',$out,'lib/arm64-v8a/libmina.so','-C',$out,'lib/arm64-v8a/libanalysis.so')
     Invoke-BuildTool "$bt\zipalign.exe" @('-f','-P','16','4',"$out\raw.apk","$out\aligned.apk")
     $signer="$bt\lib\apksigner.jar"
-    $apk='KeyScope-1.0.0-preview-debug.apk'
+    $apk="KeyScope-$version-debug.apk"
     $signOptions=@('--v4-signing-enabled','false','--out',"$out\signed.apk","$out\aligned.apk")
     Invoke-BuildTool java (@('-jar',$signer,'sign','--ks',"$env:USERPROFILE\.android\debug.keystore",'--ks-key-alias','androiddebugkey','--ks-pass','pass:android','--key-pass','pass:android')+$signOptions)
     Invoke-BuildTool java @('-jar',$signer,'verify','--verbose','--print-certs',"$out\signed.apk")

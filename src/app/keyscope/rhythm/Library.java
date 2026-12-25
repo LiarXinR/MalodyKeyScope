@@ -13,6 +13,14 @@ final class Library {
     private final Panel panel;
     private final Handler ui=new Handler(Looper.getMainLooper());
     private final ExecutorService worker=background("InsightCharts");
+    // Keep expensive estimates off the file/selection queue. Only feed the pool
+    // one chart per lane, so large folders never pin every parsed chart in RAM.
+    private final int lanes=Runtime.getRuntime().availableProcessors()>=4?2:1;
+    private final ExecutorService estimates=Executors.newFixedThreadPool(lanes,job->{
+        Thread t=new Thread(job,"InsightCandidates");
+        t.setPriority(Thread.NORM_PRIORITY-2);
+        return t;
+    });
     private final ExecutorService scanner=background("InsightScan");
     static ExecutorService background(String name) {
         return Executors.newSingleThreadExecutor(job->{
@@ -180,6 +188,10 @@ final class Library {
                                 Chart old=cache.remove(file);
                                 if(old!=null) cachedNotes-=old.notes;
                             });
+                            if(recent.contains(file)) {
+                                menu=null;
+                                if(selection.showingMenu) showMenu();
+                            }
                             if(file.equals(selection.confirmed) && !selection.showingMenu && !selection.locked())
                                 selection.confirmed=null;
                         }
@@ -433,12 +445,10 @@ final class Library {
             ArrayList<Difficulty> rows=new ArrayList<>();
             for(File f:group) {
                 if(id!=request) return;
-                Chart c=cache.get(f);
+                Chart c;
                 String problem=null;
-                if(c==null) {
-                    try {c=readChart(f);}
-                    catch(Exception e) {c=new Chart();problem=Chart.problem(e);}
-                }
+                try {c=readChart(f);}
+                catch(Exception e) {c=new Chart();problem=Chart.problem(e);}
                 rows.add(new Difficulty(f,c,problem));
             }
             ui.post(()->{if(id==request) {
@@ -469,50 +479,74 @@ final class Library {
         for(Difficulty d:menu) options.put(d,panel.candidate(d));
     }
     private void rateMenu(List<Difficulty> rows,int id) {
-        double speed=menuRate;
-        int algorithm=panel.activeModel();
-        boolean window=panel.windowLn(),detect=panel.detectVibro();
-        List<Difficulty> pending=new ArrayList<>();
+        MenuBatch batch=new MenuBatch(id);
         for(Difficulty d:rows) {
-            if(d.problem!=null || (d.rate==speed && d.algorithm==algorithm && d.window==window && d.detectVibro==detect)) continue;
-            d.star=d.numeric=Double.NaN;d.rank="";d.fallback=false;d.algorithm=-1;
-            pending.add(d);
-        }
-        computing=!pending.isEmpty();
-        renderMenu();
-        if(!computing) return;
-        worker.execute(()->{
-            for(Difficulty d:pending) {
-                if(id!=request) return;
-                Rating result=null;
-                try {
-                    Chart chart=readChart(d.file);
-                    if(chart.notes>=4 && chart.keys<=10)
-                        result=Analyser.compute(chart,speed,algorithm,false,window);
-                } catch(Exception | LinkageError ignored) {}
-                Rating rating=result;
-                ui.post(()->{
-                    if(id!=request) return;
-                    d.algorithm=algorithm;d.rate=speed;d.window=window;d.detectVibro=detect;
-                    if(rating!=null && rating.vibro && detect){
-                        d.star=d.numeric=Double.NaN;d.rank="VIBRO";
-                    } else if(rating!=null){
-                        d.star=rating.star;d.numeric=rating.numeric;
-                        d.starSource=rating.starSource();
-                        d.rank=rating.rank.isEmpty()?"暂无段位":rating.rank;
-                        d.fallback=algorithm!=0 && (rating.model.contains("→ Sunny") || rating.model.startsWith("Sunny"));
-                    } else d.rank="暂无段位";
-                    android.widget.TextView option=options.get(d);
-                    if(option!=null) option.setText(d.label());
-                });
+            if(d.problem!=null || (d.rate==batch.speed && d.algorithm==batch.algorithm &&
+                    d.window==batch.window && d.detectVibro==batch.detect)) continue;
+            Rating cached=Analyser.ready(d.contentId,batch.speed,batch.algorithm,batch.window,batch.composition,false);
+            if(cached!=null) {
+                d.apply(cached,batch.algorithm,batch.speed,batch.window,batch.detect);
+                continue;
             }
-            ui.post(()->{
+            d.star=d.numeric=Double.NaN;d.rank="";d.fallback=false;d.algorithm=-1;
+            batch.pending.add(d);
+        }
+        batch.remaining=batch.pending.size();
+        computing=batch.remaining>0;
+        renderMenu();
+        if(computing) panel.menuProgress(batch.speed,rows.size()-batch.remaining,rows.size());
+        for(int i=0;i<lanes;i++) batch.next();
+    }
+    private final class MenuBatch {
+        final int id,algorithm=panel.activeModel();
+        final double speed=menuRate;
+        final boolean window=panel.windowLn(),detect=panel.detectVibro(),composition=panel.lnComposition();
+        final ArrayDeque<Difficulty> pending=new ArrayDeque<>();
+        int remaining;
+        MenuBatch(int id){this.id=id;}
+        // The UI owns the deque, row state and remaining count.
+        void next() {
+            if(id!=request || pending.isEmpty()) return;
+            Difficulty d=pending.removeFirst();
+            worker.execute(()->{
                 if(id!=request) return;
+                Chart chart;
+                try {chart=readChart(d.file);}
+                catch(Exception e){ui.post(()->finish(d,null));return;}
+                if(id!=request) return;
+                if(!Objects.equals(d.contentId,chart.contentId)){
+                    // A download replaced this difficulty after the metadata pass.
+                    ui.post(()->{if(id==request){menu=null;showMenu();}});
+                    return;
+                }
+                try {
+                    estimates.execute(()->{
+                        if(id!=request) return;
+                        Rating value=null;
+                        try {
+                            if(chart.notes>=4 && chart.keys<=10)
+                                value=Analyser.compute(chart,speed,algorithm,false,window,composition);
+                        } catch(RuntimeException | LinkageError ignored) {}
+                        Rating result=value;
+                        ui.post(()->finish(d,result));
+                    });
+                } catch(RejectedExecutionException closed) { /* activity destroyed */ }
+            });
+        }
+        void finish(Difficulty d,Rating result) {
+            if(id!=request) return;
+            d.apply(result,algorithm,speed,window,detect);
+            android.widget.TextView option=options.get(d);
+            if(option!=null) option.setText(d.label());
+            if(--remaining==0){
                 computing=false;
                 if(byStar) renderMenu();
-                else panel.menuReady(menuRate);
-            });
-        });
+                else panel.menuReady(speed);
+            } else {
+                panel.menuProgress(speed,menu.size()-remaining,menu.size());
+                next();
+            }
+        }
     }
     private void cache(File f,Chart c) {
         if(c.notes>32000) return;
@@ -524,8 +558,13 @@ final class Library {
     }
     private Chart readChart(File f) throws IOException {
         Chart c=cache.get(f);
+        if(c!=null && (f.length()!=c.sourceSize || f.lastModified()!=c.sourceTime)){
+            cache.remove(f);cachedNotes-=c.notes;c=null;
+        }
         if(c==null) {
+            long stamp=f.lastModified();
             byte[] bytes=readFile(f);c=Chart.parse(bytes);
+            c.sourceSize=bytes.length;c.sourceTime=stamp;
             try {c.contentId=ChartMatcher.digest(bytes);} catch(java.security.NoSuchAlgorithmException ignored){}
             cache(f,c);
         }
@@ -626,5 +665,5 @@ final class Library {
             watches.clear();ignore.clear();
         });
     }
-    void close() {stop(); scanner.shutdown();worker.shutdown();history.shutdownNow();}
+    void close() {stop(); estimates.shutdownNow();scanner.shutdown();worker.shutdown();history.shutdownNow();}
 }

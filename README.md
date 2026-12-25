@@ -6,7 +6,7 @@
 
 **给 Malody V 安卓玩家的谱面分析与回放工具**
 
-[**下载 APK · 1.0.0-preview**](https://github.com/LiarXinR/MalodyKeyScope/releases/download/v1.0.0-preview/KeyScope-1.0.0-preview-release.apk)　·　[版本说明](https://github.com/LiarXinR/MalodyKeyScope/releases/tag/v1.0.0-preview)　·　[使用指南](GUIDE.md)　·　[常见问题](GUIDE.md#常见问题)
+[**下载 APK · 1.0.0-preview**](https://github.com/LiarXinR/MalodyKeyScope/releases/download/v1.0.0-preview/KeyScope-1.0.0-preview-release.apk)　·　[版本说明](https://github.com/LiarXinR/MalodyKeyScope/releases/tag/v1.0.0-preview)　·　[更新说明](CHANGELOG.md)　·　[使用指南](GUIDE.md)　·　[常见问题](GUIDE.md#常见问题)
 
 </div>
 

@@ -1,7 +1,10 @@
 """Offline APK/ELF checks, without connecting to an Android device."""
 import zipfile,struct,sys
 from pathlib import Path
-path=Path(__file__).resolve().parents[1]/'KeyScope-1.0.0-preview-debug.apk'
+root=Path(__file__).resolve().parents[1]
+import xml.etree.ElementTree as ET
+version=ET.parse(root/'AndroidManifest.xml').getroot().attrib['{http://schemas.android.com/apk/res/android}versionName']
+path=root/f'KeyScope-{version}-debug.apk'
 if len(sys.argv)==2: path=Path(sys.argv[1])
 with zipfile.ZipFile(path) as z:
     assert z.testzip() is None

@@ -141,6 +141,10 @@ public class ReplayCheck {
             !display.at(400).summary().contains("LN 7") || !display.at(1400).summary().equals("VIBRO") ||
             !display.range(part,1400,1800).rank.equals("VIBRO") ||
             display.range(part,900,1800).peak!=6) throw new AssertionError("LN visibility and Vibro");
+        if(!display.at(0).lnLine.equals("LN —") || !display.at(400).lnLine.equals("LN 6.00★   7") ||
+            !display.at(1400).lnLine.isEmpty() || !display.at(1400).rcLine.equals("VIBRO") ||
+            segments.at(1100).rcLine.contains("LN") || !segments.at(15000).lnLine.isEmpty())
+            throw new AssertionError("HUD must keep RC and LN in separate rows");
         LiveSections.Part start=segments.parts.get(0),next=segments.parts.get(1);
         LiveSections.Range one=segments.range(part,start.from+10,start.from+100);
         LiveSections.Range two=segments.range(part,start.to-2000,start.to+1000);

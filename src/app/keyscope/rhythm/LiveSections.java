@@ -34,7 +34,7 @@ final class LiveSections {
     static final class Part {
         final int from,to;
         final double star,ln;
-        final String rank;
+        final String rank,rcLine,lnLine;
         final boolean vibro;
         Part(String row,int shift){
             String[] fields=row.split("\\t",-1);
@@ -48,6 +48,10 @@ final class LiveSections {
             String lnText=fields[5].equals("—")?"LN —":fields[5];
             String label=rc+(lnText.isEmpty()?"":(rc.isEmpty()?"":" / ")+lnText);
             rank=vibro?"VIBRO":label.isEmpty()?"暂无段位":label;
+            rcLine=vibro?"VIBRO":String.format(Locale.ROOT,"RC %.2f★   %s",star,rc.isEmpty()?"暂无段位":rc);
+            String tier=lnText.startsWith("LN ")?lnText.substring(3):lnText;
+            lnLine=vibro || lnText.isEmpty()?"":ln>0?
+                    String.format(Locale.ROOT,"LN %.2f★   %s",ln,tier):"LN —";
         }
         String summary(){return vibro?"VIBRO":stars(star,ln)+"   ·   "+rank;}
     }

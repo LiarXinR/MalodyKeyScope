@@ -1,4 +1,4 @@
-KeyScope 谱面分析 1.0.0-preview
+KeyScope 谱面分析 1.0.1-preview
 Independent, unofficial Android adaptation for Malody V.
 Not affiliated with or endorsed by Malody, Malody Insight or the authors below.
 

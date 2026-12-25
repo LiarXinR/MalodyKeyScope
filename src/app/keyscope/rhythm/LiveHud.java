@@ -12,7 +12,8 @@ final class LiveHud {
     final WindowPlacement placement;
     private final Panel p;
     private final LinearLayout box;
-    private final TextView current,rank,whole;
+    private final TextView current,rank,lnRank,whole;
+    private static final int WIDTH=246,HEIGHT=116,COMPACT_HEIGHT=85;
     private volatile Run run;
     private String lastMode="";
     private boolean compact;
@@ -24,27 +25,34 @@ final class LiveHud {
         box.setBackground(Appearance.shape(box,0xef101a27,0xff36495c,12));
         LinearLayout top=p.stack(true);
         current=p.text("",13,CYAN,true);
-        top.addView(current,new LinearLayout.LayoutParams(0,p.dp(27),1));
+        top.addView(current,new LinearLayout.LayoutParams(0,p.dp(23),1));
         TextView grip=p.text("↘",12,CYAN,true);grip.setGravity(Gravity.CENTER);
         grip.setContentDescription("拖动缩放游玩小窗，50% 至 165%");
-        top.addView(grip,new LinearLayout.LayoutParams(p.dp(39),p.dp(27)));
+        top.addView(grip,new LinearLayout.LayoutParams(p.dp(39),p.dp(23)));
         box.addView(top);
         rank=p.text("",18,Appearance.GOLD,true);
+        lnRank=p.text("",16,WHITE,true);
         whole=p.text("",12,MUTED,false);
-        for(TextView t:new TextView[]{current,rank,whole}){
-            t.setAutoSizeTextTypeUniformWithConfiguration(8,t==rank?18:t==current?13:12,1,android.util.TypedValue.COMPLEX_UNIT_SP);
+        whole.setSingleLine(false);whole.setMaxLines(2);
+        for(TextView t:new TextView[]{current,rank,lnRank,whole}){
+            // Single-line TextView enables horizontal scrolling, defeating auto-size.
+            t.setHorizontallyScrolling(false);
+            t.setPadding(0,0,0,0);
+            t.setGravity(Gravity.CENTER_VERTICAL|Gravity.START);
+            t.setAutoSizeTextTypeUniformWithConfiguration(p.dp(7),p.dp(t==rank||t==lnRank?16:t==current?13:12),1,android.util.TypedValue.COMPLEX_UNIT_PX);
         }
-        box.addView(rank,new LinearLayout.LayoutParams(-1,p.dp(30)));
-        box.addView(whole,new LinearLayout.LayoutParams(-1,p.dp(23)));
+        box.addView(rank,new LinearLayout.LayoutParams(-1,p.dp(24)));
+        box.addView(lnRank,new LinearLayout.LayoutParams(-1,p.dp(24)));
+        box.addView(whole,new LinearLayout.LayoutParams(-1,p.dp(31)));
         box.setVisibility(View.GONE);
-        p.root.addView(box,new FrameLayout.LayoutParams(p.dp(234),p.dp(90)));
+        p.root.addView(box,new FrameLayout.LayoutParams(p.dp(WIDTH),p.dp(HEIGHT)));
         placement=new WindowPlacement(p,box,true);
         box.setOnClickListener(v->{
             compact=!compact;whole.setVisibility(compact?View.GONE:View.VISIBLE);fit();
         });
         placement.bind(box,false,null);placement.bind(grip,true,null);
     }
-    void fit(){placement.fit(p.dp(234),p.dp(compact?67:90));}
+    void fit(){placement.fit(p.dp(WIDTH),p.dp(compact?COMPACT_HEIGHT:HEIGHT));}
     void start(Chart selected,int algorithm,boolean window,boolean replay){
         run=new Run(selected,algorithm,window,replay);
         box.setVisibility(View.VISIBLE);fit();
@@ -54,6 +62,8 @@ final class LiveHud {
     private void draw(String mode,String header,String segment,String all){
         if(!mode.equals(lastMode)){lastMode=mode;Log.i("InsightCard","Live Dan "+mode);}
         current.setText(header);rank.setText(segment);whole.setText(all);
+        lnRank.setText("");
+        lnRank.setVisibility(View.INVISIBLE);
     }
     void sample(String packet){
         Run current=run;
@@ -86,9 +96,13 @@ final class LiveHud {
             boolean approx=current.clock.estimated();
             if(current.last==part && approx==current.estimated) return;
             current.last=part;current.estimated=approx;
-            String header=(approx?"估算 ":current.replay?"回放 ":"当前 ")+
-                (part.vibro?"":LiveSections.stars(part.star,part.ln))+fmt("  %.2f×",rate);
-            draw(approx?"estimated":"synced",header,part.rank,current.all);
+            String header=(approx?"估算位置":current.replay?"回放":"当前")+fmt("   %.2f×",rate);
+            draw(approx?"estimated":"synced",header,part.rcLine,current.all);
+            // Reserve both rows even for rests, Vibro and sections with no LN.
+            if(!part.lnLine.isEmpty()){
+                lnRank.setText(part.lnLine);
+                lnRank.setVisibility(View.VISIBLE);
+            }
         } catch(NumberFormatException ignored){}
     }
     private final class Run {
@@ -118,7 +132,7 @@ final class LiveHud {
                     try {clockChart=store.currentChart(hash,()->run!=this);}
                     catch(Exception unavailable){if(chart==null) throw unavailable;clockChart=chart;}
                     if(run!=this) return;
-                    Rating rating=Analyser.compute(chart==null?clockChart:chart,rate,algorithm,false,window);
+                    Rating rating=Analyser.compute(chart==null?clockChart:chart,rate,algorithm,false,window,p.lnComposition());
                     Chart source=chart==null?clockChart:chart;
                     if(run!=this) return;
                     LiveSections result;

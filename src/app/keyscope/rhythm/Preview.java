@@ -107,7 +107,9 @@ public final class Preview extends Activity {
         panel.message("正在分析","仅在本机计算");
         worker.execute(()->{
             try {
-                Chart c=Chart.parse(uri==null?Chart.read(getAssets().open("preview.mc")):importFile(uri,false));
+                byte[] data=uri==null?Chart.read(getAssets().open("preview.mc")):importFile(uri,false);
+                Chart c=Chart.parse(data);
+                c.contentId=ChartMatcher.digest(data);
                 runOnUiThread(()->{if(id==request) panel.show(c,uri==null?"示例谱面":"本地文件");});
             } catch(Exception e) {
                 runOnUiThread(()->{if(id==request) panel.message("读取失败",Chart.problem(e));});

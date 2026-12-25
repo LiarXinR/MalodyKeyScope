@@ -65,11 +65,17 @@ final class Panel {
         body.addView(row);
         modelRow(()->library.sortBy(true));
         menuCaption=text("",11,MUTED,false);
+        menuCaption.setHorizontallyScrolling(false);
+        menuCaption.setAutoSizeTextTypeUniformWithConfiguration(8,11,1,android.util.TypedValue.COMPLEX_UNIT_SP);
         body.addView(menuCaption);
         menuByModel=stars;menuCaption(speed,computing);
     }
     private boolean menuByModel;
     void menuReady(double speed) {menuCaption(speed,false);}
+    void menuProgress(double speed,int done,int total){
+        menuCaption(speed,true);
+        if(menuCaption!=null) menuCaption.append("  "+done+"/"+total);
+    }
     private void menuCaption(double speed,boolean busy) {
         String name=Rating.MODELS[model];
         if(menuCaption!=null) menuCaption.setText(fmt("%s   ·   %.2f×   ·   %s",
@@ -514,57 +520,67 @@ final class Panel {
             score.setText(name+(c.notes<4?"  ·  音符不足":"  ·  超出计算范围"));
             return;
         }
+        java.util.function.BiConsumer<Rating,float[]> paint=(result,profile)->{
+            if(closed || token!=ratingRequest) return;
+            if(game && whole==c && (!(patterns||sv) || !result.patterns.isEmpty()) && (settings.hud(false)||settings.hud(true))){
+                // Let browsing settle. Never queue every chart from the candidate list.
+                root.postDelayed(()->{
+                    if(closed || !running || token!=ratingRequest || state.playing()) return;
+                    sections.execute(()->{
+                        if(token!=ratingRequest) return;
+                        try {Analyser.live(whole,speed,settings.liveFlags());}
+                        catch(RuntimeException | LinkageError ignored) {}
+                    });
+                },950);
+            }
+            if(patterns && !result.patterns.isEmpty()) populatePatterns(groups,result.patterns);
+            String extra=(sv && result.sv?"SV   ":"")+result.composition;
+            if(!extra.isEmpty()){features.setText(extra.trim());features.setVisibility(View.VISIBLE);}
+            requestFit();
+            // A cache hit can paint before show() constructs the new graph.
+            wholeCurve=profile;curveSpeed=speed;
+            if(graph!=null) graph.update(profile);
+            if(!Double.isFinite(result.star)) {
+                score.setText(name+" · "+(result.rank.isEmpty()?"超出计算范围":result.rank));
+                return;
+            }
+            if(result.vibro && !settings.has(Options.NO_VIBRO)){
+                score.setText("VIBRO   ·   震动谱，暂不评级");
+                return;
+            }
+            if(realtime){
+                score.setSingleLine(false);
+                score.setMaxLines(2);
+                score.setText("平均 "+LiveSections.stars(result.star,result.lnStar)+"\n"+result.model);
+            } else {
+                score.setText(fmt("%s %.4f ★",result.starSource(),result.star)+
+                    (result.lnStar>0?fmt("  ·  LN %.2f ★",result.lnStar):"")+fmt("  ·  %.2f×",speed));
+            }
+            if(!result.rank.isEmpty()) {
+                String estimator=realtime?"预估段位":result.model;
+                SpannableString value=new SpannableString(estimator+"   "+result.rank);
+                value.setSpan(new android.text.style.RelativeSizeSpan(estimator.length()>12?.58f:.7f),0,estimator.length(),Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                value.setSpan(new android.text.style.ForegroundColorSpan(MUTED),0,estimator.length(),Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                rank.setText(value);
+                rank.setVisibility(View.VISIBLE);
+            }
+        };
+        // A menu score can be shown immediately while the optional pattern pass runs.
+        Rating hit=whole==c?Analyser.ready(c.contentId,speed,algorithm,window,composition,false):null;
+        boolean complete=hit!=null && (!(patterns||sv) || !hit.patterns.isEmpty());
+        if(hit!=null) {
+            paint.accept(hit,hit.curve);
+            if(complete && (!compare || speed==1)) return;
+        }
         ratings.execute(()->{
             if(token!=ratingRequest) return;
             try {
-                Rating result=realtime?rangeRating(whole,c,speed,patterns||sv,settings,left,right):
+                Rating result=complete?hit:realtime?rangeRating(whole,c,speed,patterns||sv,settings,left,right):
                     Analyser.compute(c,speed,algorithm,patterns||sv,window,composition);
                 if(token!=ratingRequest) return;
                 float[] profile=fullProfile!=null?fullProfile:
                     (whole==c || realtime?result.curve:Analyser.compute(whole,speed,0,false,false).curve);
-                a.runOnUiThread(()->{
-                    if(closed || token!=ratingRequest) return;
-                    if(game && whole==c && (settings.hud(false)||settings.hud(true))){
-                        // Let browsing settle. Never queue every chart from the candidate list.
-                        root.postDelayed(()->{
-                            if(closed || !running || token!=ratingRequest || state.playing()) return;
-                            sections.execute(()->{
-                                if(token!=ratingRequest) return;
-                                try {Analyser.live(whole,speed,settings.liveFlags());}
-                                catch(RuntimeException | LinkageError ignored) {}
-                            });
-                        },950);
-                    }
-                    if(patterns) populatePatterns(groups,result.patterns);
-                    String extra=(sv && result.sv?"SV   ":"")+result.composition;
-                    if(!extra.isEmpty()){features.setText(extra.trim());features.setVisibility(View.VISIBLE);}
-                    requestFit();
-                    if(graph!=null){wholeCurve=profile;curveSpeed=speed;graph.update(profile);}
-                    if(!Double.isFinite(result.star)) {
-                        score.setText(name+" · "+(result.rank.isEmpty()?"超出计算范围":result.rank));
-                        return;
-                    }
-                    if(result.vibro && !settings.has(Options.NO_VIBRO)){
-                        score.setText("VIBRO   ·   震动谱，暂不评级");
-                        return;
-                    }
-                    if(realtime){
-                        score.setSingleLine(false);
-                        score.setMaxLines(2);
-                        score.setText("平均 "+LiveSections.stars(result.star,result.lnStar)+"\n"+result.model);
-                    } else {
-                        score.setText(fmt("%s %.4f ★",result.starSource(),result.star)+
-                            (result.lnStar>0?fmt("  ·  LN %.2f ★",result.lnStar):"")+fmt("  ·  %.2f×",speed));
-                    }
-                    if(!result.rank.isEmpty()) {
-                        String estimator=realtime?"预估段位":result.model;
-                        SpannableString value=new SpannableString(estimator+"   "+result.rank);
-                        value.setSpan(new android.text.style.RelativeSizeSpan(estimator.length()>12?.58f:.7f),0,estimator.length(),Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                        value.setSpan(new android.text.style.ForegroundColorSpan(MUTED),0,estimator.length(),Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                        rank.setText(value);
-                        rank.setVisibility(View.VISIBLE);
-                    }
-                });
+                if(!complete) a.runOnUiThread(()->paint.accept(result,profile));
                 if(!compare || speed==1 || token!=ratingRequest || !Double.isFinite(result.star) || (result.vibro && !settings.has(Options.NO_VIBRO))) return;
                 Rating base=realtime?rangeRating(whole,c,1,false,settings,left,right):
                         Analyser.compute(c,1,algorithm,false,window);
@@ -595,6 +611,7 @@ final class Panel {
     boolean detectVibro(){return !options.has(Options.NO_VIBRO);}
     int activeModel(){return model;}
     boolean windowLn(){return options.has(Options.WINDOW_LN);}
+    boolean lnComposition(){return windowLn() && options.has(Options.LN_COMPOSITION);}
     private void modelRow(Runnable change){
         LinearLayout models=stack(true);
         for(int i:options.slots) cell(models,modelButton(i,change),32);

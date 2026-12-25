@@ -18,6 +18,7 @@ final class Chart {
     }
     String title="", artist="", version="", creator="";
     String contentId;
+    long sourceSize,sourceTime;
     Chart section(int from,int to) throws IOException {
         Chart part=new Chart();
         part.keys=keys;part.od=od;part.title=title;part.artist=artist;

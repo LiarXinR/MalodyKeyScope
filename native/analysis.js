@@ -15781,7 +15781,7 @@
     }).join("\n");
   }
 
-  // build/tmp0o35pq9t/config.js
+  // build/mma/ManiaMapAnalyser by Leo_Black/config.js
   var APP_CONFIG = { vibroKeywords: ["vibro"] };
 
   // build/mma/ManiaMapAnalyser by Leo_Black/js/patterns/chartVibro.js
@@ -15850,8 +15850,17 @@ ${metaData.Version ?? metaData.version ?? ""}`.toLowerCase();
     }
     return lines.join("\n");
   }
+  function patternFields(text) {
+    try {
+      const { report } = analyzePatternFromText(text);
+      return [patterns(report), report.SVAmount >= PATTERNS_CONFIG.SV_AMOUNT_THRESHOLD ? 1 : 0];
+    } catch {
+      return ["\u952E\u578B\u672A\u8BC6\u522B", 0];
+    }
+  }
   globalThis.insight = function(text, name, rate, featureJSON, includePatterns) {
     if (name === "#live") return live(text, rate, JSON.parse(featureJSON));
+    if (name === "#patterns") return patternFields(text).join("	");
     const parser = new OsuFileParser(text);
     parser.process();
     const opts = { speedRate: rate, withGraph: false };
@@ -15860,7 +15869,7 @@ ${metaData.Version ?? metaData.version ?? ""}`.toLowerCase();
       const [Overall, Stream, Jumpstream, Handstream, Stamina, JackSpeed, Chordjack, Technical] = f.msd;
       opts.marathonCorrection = { durationS: f.seconds, ettValues: { Overall, Stream, Jumpstream, Handstream, Stamina, JackSpeed, Chordjack, Technical } };
     }
-    const base = runSunnyEstimatorFromText(text, { ...opts, withGraph: true }, parser);
+    const base = f.reuse?.base ?? runSunnyEstimatorFromText(text, { ...opts, withGraph: true }, parser);
     let comp = null;
     if (Number.isFinite(f.comp)) {
       const { danIndex, variant } = parsePrediction(f.comp);
@@ -15884,38 +15893,47 @@ ${metaData.Version ?? metaData.version ?? ""}`.toLowerCase();
         used = r.companellaCapsule || r.actualEstimatorAlgorithm || name;
       }
     }
-    let label = r.estDiff || "";
-    if (used === "XDC1" && !r.unsupported && base.lnRatio >= 0.15 && !label.includes("||") && base.estDiff.includes("||"))
-      label += " || " + base.estDiff.split("||").pop().trim();
-    let lnStar = 0, composition = "";
-    if (f.windowLN && base.lnRatio > 0) {
-      const ln = runSunnyWindowEstimatorFromText(text, { ...opts, enableAnalyzeLN: !!f.composition, precomputedSunnyResult: base }, parser);
-      const parts = ln.estDiff.split("||");
-      if (ln.typePercentageData) {
-        const counts = Object.fromEntries(ln.typePercentageData);
+    let ln = f.reuse?.ln, composition = f.reuse?.composition || "";
+    if (f.windowLN && base.lnRatio > 0 && !ln) {
+      const full = runSunnyWindowEstimatorFromText(text, { ...opts, enableAnalyzeLN: !!f.composition, precomputedSunnyResult: base }, parser);
+      ln = { estDiff: full.estDiff, lnStar: full.lnStar };
+      if (full.typePercentageData) {
+        const counts = Object.fromEntries(full.typePercentageData);
         if (counts.All > 0) composition = ["LN", "HB", "Mix", "RC"].map((k) => k + " " + (100 * counts[k] / counts.All).toFixed(1) + "%").join("   ");
       }
-      if (!r.unsupported && used !== "Proj7k" && (used !== "XDC1" || base.lnRatio >= 0.15))
-        lnStar = ln.lnStar || 0;
-      if (parts.length < 2 || parts[1].trim().startsWith("<")) lnStar = 0;
-      if (parts.length > 1 && lnStar > 0)
-        label = label.split("||")[0].trim() + " || " + parts.pop().trim();
     }
-    if (f.windowLN && !lnStar && used !== "Proj7k") label = label.split("||")[0].trim();
-    const star = name === "Daniel" || name === "Proj7k" && used === "Proj7k" ? r.star : base.star;
     if (f.windowLN && f.composition && base.lnRatio === 0) composition = "RC 100%";
-    let details = "", sv = false;
-    const vibro = detectVibroFromMetadata(f.meta) || (r.star ?? base.star) > 5 && detectVibro({ Overall: f.msd?.[0], JackSpeed: f.msd?.[5] }, 0.95);
-    if (includePatterns) {
-      try {
-        const { report } = analyzePatternFromText(text);
-        details = patterns(report);
-        sv = report.SVAmount >= PATTERNS_CONFIG.SV_AMOUNT_THRESHOLD;
-      } catch {
-        details = "\u952E\u578B\u672A\u8BC6\u522B";
+    const [details, sv] = includePatterns ? patternFields(text) : ["", 0];
+    function pack(r2, used2, name2, curve) {
+      let label = r2.estDiff || "";
+      if (used2 === "XDC1" && !r2.unsupported && base.lnRatio >= 0.15 && !label.includes("||") && base.estDiff.includes("||"))
+        label += " || " + base.estDiff.split("||").pop().trim();
+      let lnStar = 0;
+      if (f.windowLN && base.lnRatio > 0) {
+        const parts = ln.estDiff.split("||");
+        if (!r2.unsupported && used2 !== "Proj7k" && (used2 !== "XDC1" || base.lnRatio >= 0.15))
+          lnStar = ln.lnStar || 0;
+        if (parts.length < 2 || parts[1].trim().startsWith("<")) lnStar = 0;
+        if (parts.length > 1 && lnStar > 0)
+          label = label.split("||")[0].trim() + " || " + parts.pop().trim();
       }
+      if (f.windowLN && !lnStar && used2 !== "Proj7k") label = label.split("||")[0].trim();
+      const star = name2 === "Daniel" || name2 === "Proj7k" && used2 === "Proj7k" ? r2.star : base.star;
+      const vibro = detectVibroFromMetadata(f.meta) || (r2.star ?? base.star) > 5 && detectVibro({ Overall: f.msd?.[0], JackSpeed: f.msd?.[5] }, 0.95);
+      const numeric = Number.isFinite(r2.numericDifficulty) ? r2.numericDifficulty : rcLabelToNumeric(label.split("||")[0].trim());
+      return [
+        star,
+        label.replace(/\s*\|\|\s*/g, " / "),
+        used2,
+        details,
+        Number.isFinite(numeric) ? numeric : "NaN",
+        curve,
+        lnStar,
+        composition,
+        vibro ? 1 : 0,
+        sv
+      ].join("	");
     }
-    const numeric = Number.isFinite(r.numericDifficulty) ? r.numericDifficulty : rcLabelToNumeric(label.split("||")[0].trim());
     const profile = Array(128).fill(0);
     if (base.graph) {
       const { times, values } = base.graph;
@@ -15932,17 +15950,9 @@ ${metaData.Version ?? metaData.version ?? ""}`.toLowerCase();
         profile[i] = Math.max(profile[i], values[j]);
       }
     }
-    return [
-      star,
-      label.replace(/\s*\|\|\s*/g, " / "),
-      used,
-      details,
-      Number.isFinite(numeric) ? numeric : "NaN",
-      profile.map((x) => x.toFixed(4)).join(","),
-      lnStar,
-      composition,
-      vibro ? 1 : 0,
-      sv ? 1 : 0
-    ].join("	");
+    const output = pack(r, used, name, f.reuse ? "" : profile.map((x) => x.toFixed(4)).join(","));
+    if (!f.cache) return output;
+    const snapshot = f.reuse ? "" : JSON.stringify({ base: { ...base, graph: null }, ln, composition });
+    return [output, snapshot, name === "Sunny" ? "" : pack(base, "Sunny", "Sunny", "")].join("");
   };
 })();
