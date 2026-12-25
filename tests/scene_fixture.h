@@ -13,6 +13,7 @@ static int descMember, chartMember, extraMember, turboMember;
 static int infoType,maskType,turboPanel,turboType,floatType,getLocal,getMod,getSpeed,saveTurbo;
 static int rushMask=4,dashMask=8,slowMask=16,chosenMask;
 static float audioSpeed;
+static int turboEnabled;
 static unsigned short dirString[]={'a',0};
 static unsigned char visible=1;
 static unsigned short ex1[]={'a','/','1','.','m','c',0};
@@ -54,7 +55,7 @@ static Ref class_get_method_from_name(Ref c,const char *name,int argc){if(c==&it
     if(c==&scoreType && equal(name,"get_Time"))return &timeGetter;
     if(c==&infoType && equal(name,"get_Local"))return &getLocal;
     if(c==&infoType && equal(name,"get_Chart"))return &getChart;
-    if(c==&infoType && equal(name,"get_Mod"))return &getMod;
+    if(c==&infoType && (equal(name,"get_Mod") || equal(name,"get_ModForPlay")))return &getMod;
     if(c==&infoType && equal(name,"get_PlaySpeed"))return &getSpeed;
     if(c==&turboPanel && equal(name,"SaveToPlayInfo"))return &saveTurbo;
     if(c==&mapType && equal(name,"get_FilePath"))return &pathMethod;
@@ -131,7 +132,7 @@ static Ref field_get_value_object(Ref f,Ref o){
     if(o==&resultScene && f==&replayField)return &replayType;
     if(f==&descMember && o==&sceneType)return &descType;
     if(f==&chartMember && o==&descType)return &mapType;
-    if(f==&turboMember && o==&infoType)return audioSpeed?&turboType:0;
+    if(f==&turboMember && o==&infoType)return turboEnabled?&turboType:0;
     return f;
 }
 static Ref object_get_class(Ref o){

@@ -8,8 +8,11 @@ os.chdir(tempfile.mkdtemp(dir=root/'build'))
 def run(*cmd): subprocess.run(cmd,check=True)
 run(Path(os.environ['WINDIR'])/'Microsoft.NET/Framework/v4.0.30319/csc.exe','/nologo','/platform:x86','/out:EmitObject.exe',root/'native/EmitObject.cs')
 selection=(root/'native/selection.h').read_text()+'''
+static int sampleRate;
 static Ref makeString(Ref env,const unsigned short *s,int n){
     if(active>=81 && active<=86 && n>32) {
+        sampleRate=0;
+        for(int j=33;j<n && s[j]>='0' && s[j]<='9';j++)sampleRate=sampleRate*10+s[j]-'0';
         const char *expected=active==81?",100,1234,0":active==82?",100,7100,0":
             active==83?",100,300,0":",100,-100000000,0";
         int i=0;
@@ -23,11 +26,26 @@ static Ref makeString(Ref env,const unsigned short *s,int n){
     if(n!=8 || s[6]!=10 || s[7]!=10) return 0;
     return s[2]=='1'?ex1:(s[2]=='2'?ex2:0);
 }
+ENTRY int fixture_rate(int scene,int mask,int turbo){
+    active=scene;
+    chosenMask=mask;
+    turboEnabled=turbo!=0;
+    audioSpeed=turboEnabled?(float)turbo/100.0f:1.0f;
+    if(scene==15)return Java_app_keyscope_rhythm_UnityScene_readRate(0,0);
+    JavaStrings functions;
+    functions.NewString=makeString;
+    JavaStrings *ptr=&functions;
+    sampleRate=-1;
+    if(scene==82)Java_app_keyscope_rhythm_UnityScene_readReplayClock(&ptr,0);
+    else Java_app_keyscope_rhythm_UnityScene_readSelectedPath(&ptr,0,PLAYING);
+    return sampleRate;
+}
 ENTRY int fixture_selection(int id){
     active=id;
     if(id>=1000) {
         chosenMask=id-1000;
         audioSpeed=id>1100?(float)(id-1100)/100.0f:0;
+        turboEnabled=audioSpeed!=0;
         return Java_app_keyscope_rhythm_UnityScene_readRate(0,0);
     }
     JavaStrings functions;
@@ -44,11 +62,11 @@ run(bt/'llvm-rs-cc.exe','-target-api','28','-I',bt/'renderscript/include','-I',b
 ir=Path('ir/bc64/fixture.ll').read_text()
 jni='Java_app_keyscope_rhythm_UnityScene_readScene'
 ir=ir.replace('aarch64-none-linux-gnueabi','x86_64-pc-windows-msvc')
-for f in (jni,'fixture_case','fixture_selection'):
+for f in (jni,'fixture_case','fixture_selection','fixture_rate'):
     ir=ir.replace('define internal i32 @'+f,'define i32 @'+f)
 Path('fixture.ll').write_text(ir,encoding='ascii')
 run(str(Path.cwd()/'EmitObject.exe'),'fixture.ll','fixture.obj','fixture')
-run(bt/'lld.exe','-flavor','link','/dll','/noentry','/machine:x64','/out:fixture.dll','/export:fixture_case','/export:fixture_selection','/export:'+jni,'fixture.obj')
+run(bt/'lld.exe','-flavor','link','/dll','/noentry','/machine:x64','/out:fixture.dll','/export:fixture_case','/export:fixture_selection','/export:fixture_rate','/export:'+jni,'fixture.obj')
 for attempt in range(20):
     try:
         dll=ctypes.CDLL(str(Path.cwd()/'fixture.dll'))
@@ -77,5 +95,12 @@ print('PASS: replay clock, rewind, missing/wrong clock, missing scene player, se
 print('PASS: live chart clock from latest record, resume after replay')
 print("PASS: replay scene and identity from playback's own ChartPlayer")
 print('PASS: simulated visible selection, changed difficulty, invisible panel and return')
+for mask,base in [(16,80),(4,150),(8,120),(0,100)]:
+    for turbo in [100,137,75,0,100,0]:
+        for scene in [81,82,15]:
+            got=dll.fixture_rate(scene,mask,turbo)
+            want=(-turbo if scene==15 else turbo) if turbo else base
+            assert got==want,(scene,mask,turbo,got,want)
+print('PASS: Turbo overrides fixed mods even at 1.00x, including play, replay and selection')
 assert [dll.fixture_selection(i) for i in (1000,1004,1008,1016,1012,1237,2500)]==[100,150,120,80,150,-137,0]
 print('PASS: field-only Android references, fixed mods, precedence, Turbo and invalid rate')

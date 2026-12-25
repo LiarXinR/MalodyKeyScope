@@ -371,6 +371,7 @@ static int replayPosition(void) {
     int time=(int)word;
     return time>=-86400000 && time<=86400000?time:-100000000;
 }
+static int liveRate(Ref info);
 static Ref liveSample(JavaStrings *jni,void *env,int watching) {
     Ref player=class_from_name(gameImage,"Malody.Play","ChartPlayer");
     Ref instance=watching?replayPlayer(player):(player?findActive(player):0);
@@ -390,17 +391,7 @@ static Ref liveSample(JavaStrings *jni,void *env,int watching) {
     const unsigned short *chars=string_chars(hash);
     if(!chars) return 0;
     for(int i=0;i<32;i++) selectionText[i]=chars[i];
-    Ref speed=liveGetter(info,"get_PlaySpeed");
-    float *s=speed && named(object_get_class(speed),"System","Single")?(float*)object_unbox(speed):0;
-    int rate=s && *s>=0.05f && *s<=10.0f?(int)(*s*100.0f+0.5f):100;
-    int mods=-1;
-    Ref flags=liveGetter(info,"get_ModForPlay");
-    if(flags && class_is_enum(object_get_class(flags))){
-        UInt impl=0;Word v=0;
-        int bytes=class_value_size(object_get_class(flags),&impl);
-        if(bytes>=1 && bytes<=8 && scalar(flags,bytes,&v)) mods=(int)v;
-    }
-    if(rate==100 && mods>=0) rate=mods&32?150:(mods&16?120:(mods&256?80:100));
+    int rate=liveRate(info);
     Word playing=0;
     scalar(liveGetter(instance,"get_IsPlaying"),1,&playing);
     int ms=watching?replayPosition():-100000000,size=0;
@@ -504,6 +495,31 @@ static int initRate(void) {
        !literal(modType,"Slow",modBytes,&slow) || !rush || !dash || !slow) return -1;
     return 1;
 }
+// A saved Turbo overrides speed mods even at 1.00x. During play use the
+// active player's own settings, since a replay can differ from Local.
+static int hasTurbo(Ref info) {
+    return info && turboField && class_is_assignable_from(localType,object_get_class(info)) &&
+        field_get_value_object(turboField,info);
+}
+static int fixedRate(Word flags) {
+    return flags&rush?150:(flags&dash?120:(flags&slow?80:100));
+}
+static int liveRate(Ref info) {
+    Ref speed=liveGetter(info,"get_PlaySpeed");
+    float *s=speed && named(object_get_class(speed),"System","Single")?(float*)object_unbox(speed):0;
+    int rate=s && *s>=0.05f && *s<=10.0f?(int)(*s*100.0f+0.5f):100;
+    if(rate!=100 || !info) return rate;
+    if(!rateReady) rateReady=initRate();
+    if(hasTurbo(info)) return rate;
+    Ref flags=liveGetter(info,"get_ModForPlay");
+    if(!flags || !class_is_enum(object_get_class(flags))) return rate;
+    UInt impl=0;Word v=0;
+    int bytes=class_value_size(object_get_class(flags),&impl);
+    if(bytes<1 || bytes>8 || !scalar(flags,bytes,&v)) return rate;
+    if(rateReady==1 && object_get_class(flags)==modType) return fixedRate(v);
+    // Preserve the older HUD fallback when the named mod enum is unavailable.
+    return v&32?150:(v&16?120:(v&256?80:100));
+}
 // Positive hundredths for fixed mods, negative hundredths for Turbo. Zero is unknown.
 ENTRY int Java_app_keyscope_rhythm_UnityScene_readRate(void *env,void *caller) {
     (void)env; (void)caller;
@@ -512,7 +528,7 @@ ENTRY int Java_app_keyscope_rhythm_UnityScene_readRate(void *env,void *caller) {
     if(rateReady!=1) return 0;
     Ref ex=0,info=runtime_invoke(localGetter,0,0,&ex);
     if(ex || !info || object_get_class(info)!=localType) return 0;
-    if(field_get_value_object(turboField,info)) {
+    if(hasTurbo(info)) {
         Ref boxed=readGetter(speedGetter,info);
         if(!boxed || object_get_class(boxed)!=returns(speedGetter)) return 0;
         float *p=(float*)object_unbox(boxed);
@@ -522,5 +538,5 @@ ENTRY int Java_app_keyscope_rhythm_UnityScene_readRate(void *env,void *caller) {
     Ref mod=readGetter(modGetter,info);
     Word flags=0;
     if(!mod || object_get_class(mod)!=modType || !scalar(mod,modBytes,&flags)) return 0;
-    return flags&rush?150:(flags&dash?120:(flags&slow?80:100));
+    return fixedRate(flags);
 }
