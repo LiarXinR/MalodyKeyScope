@@ -45,11 +45,19 @@ final class ReplayStore {
         java.text.SimpleDateFormat stamp=new java.text.SimpleDateFormat("yyyyMMdd_HHmm",Locale.ROOT);
         String minute=stamp.format(new Date(time));
         File[] files=newest();
+        Index index=new Index();
         for(int pass=0;pass<2;pass++) for(File file:files) {
             if(cancelled.getAsBoolean()) throw new IOException("回放分析已取消");
             if((pass==0)!=file.getName().startsWith(minute)) continue;
             Replay r;
-            try {r=read(file);} catch(IOException ignored){continue;}
+            try {
+                // Exclude other charts before loading multi-megabyte frame streams.
+                if(pass!=0) {
+                    String hash=index.chart(file);
+                    if(!hash.isEmpty() && !key.regionMatches(true,0,hash,0,32)) continue;
+                }
+                r=read(file);
+            } catch(IOException ignored){continue;}
             if(matches(r,key)) return analyze(r,null,cancelled);
         }
         throw new IOException("未找到与播放记录对应的 .mrv");
@@ -67,8 +75,8 @@ final class ReplayStore {
     }
     private Replay read(File f) throws IOException {
         long size=f.length(),time=f.lastModified();
-        require(f.getCanonicalFile().equals(f.getAbsoluteFile()) && size>0 && size<=Chart.LIMIT,"回放不可用或超过 4 MiB");
-        byte[] raw=Chart.read(new FileInputStream(f));
+        require(f.getCanonicalFile().equals(f.getAbsoluteFile()) && size>0,"回放不可用");
+        byte[] raw=Replay.read(new FileInputStream(f),size);
         require(f.lastModified()==time && raw.length==size,"回放正在保存");
         return new Replay(raw);
     }
@@ -92,7 +100,7 @@ final class ReplayStore {
             long size=file.length(),modified=file.lastModified();
             Entry old=entries.get(file);
             if(old!=null && old.size==size && old.modified==modified) return old.chart;
-            if(size<1 || size>Chart.LIMIT || !file.getCanonicalFile().equals(file.getAbsoluteFile())) return "";
+            if(size<1 || size>Replay.LIMIT || !file.getCanonicalFile().equals(file.getAbsoluteFile())) return "";
             Entry entry=new Entry();
             entry.size=size;entry.modified=modified;
             try(FileInputStream in=new FileInputStream(file)) {
@@ -102,7 +110,7 @@ final class ReplayStore {
                 catch(IOException truncated){entry.chart="";}
                 if(entry.chart.isEmpty() && count<size) {
                     in.getChannel().position(0);
-                    byte[] bytes=Chart.read(in);
+                    byte[] bytes=Replay.read(in,size);
                     entry.chart=Replay.chartHeader(bytes,bytes.length);
                 }
             }
@@ -322,11 +330,17 @@ final class ReplayStore {
         out.writeInt(c.notes);
         for(Rework.Note n:c.objects){out.writeByte(n.k);out.writeInt(n.h);out.writeInt(n.hold?n.t:n.h);}
         Replay r=item.r;
+        // Keep Malody's rounded MC clock even for manual imports and cached charts.
+        out.writeInt(0x4d414331);
+        for(int i=0;i<c.notes;i++) out.writeByte(c.malodyHead(i)-c.objects.get(i).h);
         if(r==null) return;
         out.writeUTF(r.identity());out.writeUTF(r.md5);out.writeLong(r.scoreTime);
         out.writeInt(r.mods);out.writeInt(r.score);out.writeInt(r.combo);out.writeDouble(r.acc);
         out.writeDouble(r.rate);out.writeInt(r.pauses);out.writeInt(r.actions.size());
         for(Replay.Action e:r.actions){out.writeInt(e.time);out.writeByte(e.lane);out.writeBoolean(e.down);}
+        out.writeInt(r.level);out.writeBoolean(r.pro);
+        require(r.malody!=null && r.malody.count==c.notes,"缺少 Malody 判定");
+        for(int total:r.malody.totals) out.writeInt(total);
     }
     static Analysis receive(DataInputStream in,Replay manual) throws IOException {
         String error=in.readUTF();
@@ -341,6 +355,13 @@ final class ReplayStore {
         require(count>0 && count<=60000,"无效谱面长度");
         for(int i=0;i<count;i++) c.note(in.readUnsignedByte(),in.readInt(),in.readInt());
         c.finish();
+        require(in.readInt()==0x4d414331,"回放联动已更新，请重启 Malody");
+        for(int i=0;i<count;i++) {
+            int shift=in.readByte();
+            require(Math.abs(shift)<=1,"无效音符时间");
+            if(shift>0)c.roundedUp.set(i);
+            if(shift<0)c.roundedDown.set(i);
+        }
         if(manual!=null){manual.decode(c);return new Analysis(manual,c);}
         Replay r=new Replay();
         r.id=in.readUTF();r.md5=in.readUTF();r.scoreTime=in.readLong();
@@ -349,6 +370,13 @@ final class ReplayStore {
         r.rate=in.readDouble();r.pauses=in.readInt();int len=in.readInt();
         require(len>0 && len<=400000 && r.rate>=.05 && r.rate<=10,"回放事件或倍率异常");
         for(int i=0;i<len;i++) r.actions.add(new Replay.Action(in.readInt(),in.readUnsignedByte(),in.readBoolean()));
+        r.level=in.readInt();r.pro=in.readBoolean();
+        r.malody=new Replay.MalodyAcc();r.malody.count=count;
+        for(int i=0;i<10;i++) {
+            int total=in.readInt();
+            require(total>=0 && total<=100*count,"无效 Malody ACC");
+            r.malody.totals[i]=total;
+        }
         return new Analysis(r,c);
     }
 }

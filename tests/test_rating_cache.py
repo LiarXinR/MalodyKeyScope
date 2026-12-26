@@ -11,6 +11,10 @@ with tempfile.TemporaryDirectory(dir=root/'build') as tmp:
     stub=r'''
     static int calls,detailCalls;
     static synchronized String run(String text,String model,double rate,String f,boolean details) {
+        if(model.equals("#profile")) {
+            detailCalls++;
+            return details?null:"1,2\t\t0";
+        }
         if(model.equals("#patterns")){detailCalls++;return "RC\t1";}
         calls++;
         String row="5.5\tRank\t"+model+"\t\t7.5\t1,2\t0\t\t0\t0";
@@ -33,8 +37,8 @@ class CacheTest {
     }
     static Rating score(int hash){return Analyser.compute(file(hash),1,1,false,true);}
     public static void main(String[] a)throws Exception{
-        assert Analyser.vibroText("[NO_ViBrO]").trim().equals("no vibro");
-        assert Analyser.vibroText("Vibro\"\\\n").equals("vibro ");
+        assert Analyser.vibroText("[ViRbO]").equals("vibro");
+        assert Analyser.vibroText("Vibro\"\\\n").equals("vibro");
         assert Analyser.vibroText("Other").isEmpty();
         ExecutorService pool=Executors.newFixedThreadPool(4);
         try {
@@ -79,6 +83,18 @@ class CacheTest {
             try(java.io.RandomAccessFile b=new java.io.RandomAccessFile(f,"rw")){b.writeInt(123);}
             assert store.get(hash,key)==null;
             assert Analyser.candidate(file(402),1,1,true,true,()->true)==null && Analyser.calls==204;
+            Chart course=file(403);
+            int before=Analyser.detailCalls;
+            Rating partial=new Rating(6.5,"Rank","Mixed","");
+            // Force a fresh cache bucket with a menu-only result and failed combined pass.
+            course.contentId="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+            store.put(course.contentId,key,partial);
+            assert Analyser.compute(course,1,1,true,true).curve==null;
+            float[] recovered=Analyser.profile(course,1);
+            assert recovered.length==2 && recovered[1]==2;
+            assert Analyser.profile(course,1)==recovered && Analyser.detailCalls==before+2;
+            assert Analyser.compute(course,1,1,false,true).curve==recovered;
+            assert Analyser.profile(course,1.2)!=recovered && Analyser.detailCalls==before+3;
             Options o=new Options("102",Options.DEFAULTS);
             for(int n=1;n<=4;n++){
                 Options fresh=o.withThreads(n);

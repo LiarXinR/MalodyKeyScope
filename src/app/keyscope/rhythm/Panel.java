@@ -36,6 +36,7 @@ final class Panel {
     final float density;
     Chart chart;
     private ReplayStore.Analysis summaryItem;
+    private boolean malodyResult=true;
     private volatile int odRequest;
     private final java.util.concurrent.ExecutorService judges=Library.background("InsightOD");
     String label;
@@ -306,7 +307,7 @@ final class Panel {
             return;
         }
         sourceStatus.setVisibility(options.has(Options.DETAILS)?View.VISIBLE:View.GONE);
-        info.setVisibility(options.has(Options.DETAILS)?View.VISIBLE:View.GONE);
+        info.setVisibility(options.has(Options.DETAILS) && info.length()>0?View.VISIBLE:View.GONE);
         fit(false);
         if(!running) {
             running=true;
@@ -409,7 +410,10 @@ final class Panel {
         card.setVisibility(mode==CardState.ViewMode.CARD?View.VISIBLE:View.GONE);
         root.invalidate();
     }
-    void status(String s) { info.setText(s); }
+    void status(String s) {
+        info.setText(s);
+        info.setVisibility(options.has(Options.DETAILS) && !s.isEmpty()?View.VISIBLE:View.GONE);
+    }
     private SeekBar resultSlider;
     private CompoundButton resultTails;
     private boolean syncing;
@@ -428,6 +432,20 @@ final class Panel {
         rating(c,speed);
         body.addView(text(fmt("BPM  %s    ·    LN %.1f%%    ·    %d 音符",bpm(c,speed),100.*c.holds/c.notes,c.notes),13,WHITE,true));
         if(options.has(Options.PATTERNS)) body.addView(patternBox);
+        LinearLayout modes=stack(true);
+        TextView malody=button("Malody ACC",null),osu=button("osu!mania",null);
+        cell(modes,malody,34);cell(modes,osu,34);body.addView(modes);
+        AccTable table=new AccTable(a,item.r,"原成绩",true);
+        body.addView(table,new LinearLayout.LayoutParams(MATCH_PARENT,WRAP_CONTENT));
+        LinearLayout odPanel=stack(false);body.addView(odPanel);
+        Runnable display=()->{
+            Appearance.button(malody,malodyResult);Appearance.button(osu,!malodyResult);
+            table.setVisibility(malodyResult?View.VISIBLE:View.GONE);
+            odPanel.setVisibility(malodyResult?View.GONE:View.VISIBLE);
+            requestFit();
+        };
+        malody.setOnClickListener(v->{malodyResult=true;display.run();});
+        osu.setOnClickListener(v->{malodyResult=false;display.run();});
         LinearLayout controls=stack(true);
         TextView target=text("",14,CYAN,true);
         target.setGravity(Gravity.CENTER_VERTICAL);
@@ -437,14 +455,15 @@ final class Panel {
         CompoundButton tail=new CardControls.Toggle(this);
         tail.setText("长条尾判");tail.setTextSize(13);tail.setTextColor(WHITE);tail.setChecked(tails);
         controls.addView(tail,new LinearLayout.LayoutParams(WRAP_CONTENT,dp(36)));
-        body.addView(controls);
+        odPanel.addView(controls);
         SeekBar slider=new CardControls.Slider(this);slider.setMax(100);slider.setProgress(od);
         slider.setContentDescription("目标 OD，0 至 10");
-        body.addView(slider,new LinearLayout.LayoutParams(MATCH_PARENT,dp(38)));
+        odPanel.addView(slider,new LinearLayout.LayoutParams(MATCH_PARENT,dp(38)));
         TextView score=text("",18,Appearance.GOLD,true),counts=text("",12,WHITE,false);
         counts.setSingleLine(false);counts.setLines(2);
-        body.addView(score);body.addView(counts);
-        body.addView(text("ScoreV1 换算 · 仅供参考"+(item.r.transformed()?" · 变换未核对":""),11,MUTED,false));
+        odPanel.addView(score);odPanel.addView(counts);
+        odPanel.addView(text("ScoreV1 换算 · 仅供参考"+(item.r.transformed()?" · 变换未核对":""),11,MUTED,false));
+        display.run();
         class Control implements SeekBar.OnSeekBarChangeListener {
             void render(Rejudge result) {
                 score.setText(fmt("%,d    ACC %.4f%%",result.score,result.accuracy));
@@ -522,7 +541,7 @@ final class Panel {
         Chart whole=chart;
         boolean realtime=c!=whole && !options.has(Options.SLICE);
         int left=from,right=to;
-        float[] fullProfile=curveSpeed==speed && whole!=c?wholeCurve:null;
+        float[] fullProfile=curveSpeed==speed?wholeCurve:null;
         Options settings=options;
         boolean patterns=settings.has(Options.PATTERNS),window=settings.has(Options.WINDOW_LN);
         boolean sv=!settings.has(Options.NO_SV), composition=window && settings.has(Options.LN_COMPOSITION);
@@ -566,8 +585,10 @@ final class Panel {
             if(!extra.isEmpty()){features.setText(extra.trim());features.setVisibility(View.VISIBLE);}
             requestFit();
             // A cache hit can paint before show() constructs the new graph.
-            wholeCurve=profile;curveSpeed=speed;
-            if(graph!=null) graph.update(profile);
+            if(profile!=null) {
+                wholeCurve=profile;curveSpeed=speed;
+                if(graph!=null) graph.update(profile);
+            }
             if(!Double.isFinite(result.star)) {
                 score.setText(name+" · "+(result.rank.isEmpty()?"超出计算范围":result.rank));
                 return;
@@ -597,18 +618,22 @@ final class Panel {
         Rating hit=whole==c?Analyser.ready(c.contentId,speed,algorithm,window,composition,false):null;
         boolean complete=hit!=null && hit.curve!=null && (!(patterns||sv) || !hit.patterns.isEmpty());
         if(hit!=null) {
-            paint.accept(hit,hit.curve);
+            paint.accept(hit,hit.curve!=null?hit.curve:fullProfile);
             if(complete && (!compare || speed==1)) return;
         }
         ratings.execute(()->{
             if(token!=ratingRequest) return;
+            boolean painted=complete;
             try {
                 Rating result=complete?hit:realtime?rangeRating(whole,c,speed,patterns||sv,settings,left,right):
                     Analyser.compute(c,speed,algorithm,patterns||sv,window,composition);
                 if(token!=ratingRequest) return;
-                float[] profile=fullProfile!=null?fullProfile:
-                    (whole==c || realtime?result.curve:Analyser.compute(whole,speed,0,false,false).curve);
+                float[] computed=whole==c || realtime?result.curve:null;
+                float[] profile=fullProfile!=null?fullProfile:computed;
                 if(!complete) a.runOnUiThread(()->paint.accept(result,profile));
+                painted=true;
+                if(profile==null && settings.has(Options.GRAPH) && token==ratingRequest)
+                    recoverGraph(whole,speed,token);
                 if(!compare || speed==1 || token!=ratingRequest || !Double.isFinite(result.star) || (result.vibro && !settings.has(Options.NO_VIBRO))) return;
                 Rating base=realtime?rangeRating(whole,c,1,false,settings,left,right):
                         Analyser.compute(c,1,algorithm,false,window);
@@ -619,12 +644,21 @@ final class Panel {
                     comparison.setVisibility(View.VISIBLE);requestFit();
                 });
             } catch(RuntimeException e) {
+                if(painted || token!=ratingRequest) return;
+                if(fullProfile==null && settings.has(Options.GRAPH)) recoverGraph(whole,speed,token);
                 a.runOnUiThread(()->{
                     if(token!=ratingRequest) return;
-                    score.setText(name+" · 计算失败");
-                    if(graph!=null && (curveSpeed!=speed || wholeCurve==null)) graph.update(null);
+                    if(hit==null) score.setText(name+" · 计算失败");
                 });
             }
+        });
+    }
+    private void recoverGraph(Chart whole,double speed,int token) {
+        float[] points=Analyser.profile(whole,speed);
+        a.runOnUiThread(()->{
+            if(closed || token!=ratingRequest || chart!=whole || graph==null) return;
+            wholeCurve=points;curveSpeed=speed;
+            graph.update(points);
         });
     }
     private Rating rangeRating(Chart whole,Chart part,double speed,boolean patterns,Options settings,int left,int right){

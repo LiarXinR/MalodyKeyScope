@@ -97,7 +97,7 @@ public final class Preview extends Activity {
             }
         }
         ImportFile.check(name,size,replay);
-        return ImportFile.read(getContentResolver().openInputStream(uri));
+        return ImportFile.read(getContentResolver().openInputStream(uri),replay,size);
     }
     @Override protected void onActivityResult(int code,int result,Intent data) {
         super.onActivityResult(code,result,data);

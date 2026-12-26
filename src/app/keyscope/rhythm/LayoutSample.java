@@ -10,7 +10,6 @@ final class LayoutSample extends View {
     private final boolean live;
     private final Paint pen=new Paint(Paint.ANTI_ALIAS_FLAG);
     private final int white=0xffedf0fa,muted=0xffaeb9ce,mint=0xff79e4cb,gold=0xffffcc89;
-    private float x,y,scale;
     private boolean compact;
     private Options options;
     private final String[] types={"Stream","Tech","Speed","Jack"};
@@ -22,12 +21,8 @@ final class LayoutSample extends View {
         setContentDescription(live?"游玩小窗示例，轻点切换精简模式":"选谱卡片布局示例");
         if(live) setOnClickListener(v->{compact=!compact;invalidate();});
     }
-    void update(Options o,SharedPreferences prefs){
+    void update(Options o){
         options=o;
-        String key=live?"dan":"card";
-        x=prefs.getInt(key+"X",live?990:12)/1000f;
-        y=prefs.getInt(key+"Y",live?55:500)/1000f;
-        scale=prefs.getInt(key+"Scale",100)/100f;
         amounts=PatternShare.values(DATA,o.has(Options.PATTERN_SHARE));
         invalidate();
     }
@@ -41,26 +36,13 @@ final class LayoutSample extends View {
     @Override protected void onDraw(Canvas canvas){
         if(options==null) return;
         float w=getWidth(),h=getHeight(),gap=Math.min(w,h)*.035f;
-        if(live){
-            float lane=w*.092f;
-            rect(canvas,w*.055f,0,lane*4,h,0,0xff03040a);
-            for(int i=0;i<=4;i++)rect(canvas,w*.055f+i*lane,0,2,h,0,0xff25283c);
-            for(int i=0;i<11;i++){
-                int col=(i*i+i/2+1)%4;
-                float left=w*.055f+col*lane+2,top=h*(.03f+i*.082f);
-                if(i==2)rect(canvas,left,top,lane-4,h*.21f,2,0x66584d8b);
-                rect(canvas,left,top,lane-4,h*.024f,2,white);
-            }
-            rect(canvas,w*.055f,h*.9f,lane*4,h*.008f,1,0xffb7a5ff);
-        }
         int height=live?(compact?88:116):198+(has(Options.AUTHORS)?17:0)+(has(Options.COMPARE)?17:0)
             +(has(Options.GRAPH)?70:0)+(has(Options.PATTERNS)?84:0)+(has(Options.DETAILS)?17:0)
             +(has(Options.LN_COMPOSITION)&&has(Options.WINDOW_LN)?17:0);
         float width=live?246:320;
-        float zoom=Math.min((w-2*gap)/width,(h-2*gap)/height);
-        zoom=Math.min(zoom,Math.min(w/(live?530:430),h/(live?225:410))*scale);
+        float zoom=Math.min((w-2*gap)/width,(h-2*gap)/(live?116:height));
         canvas.save();
-        canvas.translate(gap+(w-2*gap-zoom*width)*x,gap+(h-2*gap-zoom*height)*y);
+        canvas.translate((w-zoom*width)/2,(h-zoom*height)/2);
         canvas.scale(zoom,zoom);
         rect(canvas,0,0,width,height,14,0xff101b2a);
         if(live){

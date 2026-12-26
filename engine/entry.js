@@ -52,13 +52,9 @@ function patternFields(text) {
 
 function taggedVibro(meta) {
     if (!meta) return false;
-    // A named difficulty takes precedence over a song-wide designation.
-    const negative = /(?:\b(?:no|non|not|without)|[无無非])[\s_-]*vibro/i;
-    const level=meta.Version ?? meta.version ?? "";
-    if (negative.test(level)) return false;
-    if (detectVibroFromMetadata({Version:level})) return true;
-    const title=meta.Title ?? meta.title ?? "";
-    return !negative.test(title) && detectVibroFromMetadata({Title:title});
+    const normalize = s => String(s ?? "").replace(/virbo/gi,"vibro");
+    return detectVibroFromMetadata({Version:normalize(meta.Version ?? meta.version),
+                                    Title:normalize(meta.Title ?? meta.title)});
 }
 
 globalThis.insight = function(text, name, rate, featureJSON, includePatterns) {

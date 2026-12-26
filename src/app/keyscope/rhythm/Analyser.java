@@ -6,13 +6,11 @@ import java.util.function.BooleanSupplier;
 /** Worker-only estimates. Never feed chart text to the JS compiler. */
 final class Analyser {
     private static volatile RatingStore disk;
-    // Pass only a restricted alphabet to the offline label check. Preserve
-    // the two fields separately so "No Vibro" can override a song title.
+    // Send only the keyword; the adapter never needs the original title.
     static String vibroText(String text){
         if(text==null) return "";
         String lower=text.toLowerCase(Locale.ROOT);
-        if(!lower.contains("vibro")) return "";
-        return lower.replaceAll("[^a-z0-9无無非]+"," ");
+        return lower.contains("vibro") || lower.contains("virbo")?"vibro":"";
     }
     static void storage(java.io.File dir){
         if(dir!=null && disk==null) disk=new RatingStore(dir);
@@ -259,6 +257,26 @@ final class Analyser {
                 return new Rating(star,SunnyRanks.rank(c.keys,c.holds/(double)c.notes,star),
                         "Sunny · 兼容估算","键型分析暂不可用");
             }
+        }
+    }
+    // An estimator or pattern pass can time out even when the Sunny graph fits.
+    // Retry only the full-chart profile, never the model or candidate list.
+    static float[] profile(Chart chart,double rate) {
+        Cache cache=bucket(chart);
+        synchronized(cache) {
+            float[] hit=cache.profiles.get(rate);
+            if(hit!=null) return hit;
+            try {
+                Engine.ensureLoaded();
+                String result=run(chartText(chart,0),"#profile",rate,"{}",false);
+                if(result!=null) {
+                    float[] points=parseCurve(result.split("\t",-1)[0]);
+                    cache.profiles.put(rate,points);
+                    return points;
+                }
+            } catch(LinkageError | RuntimeException ignored) {}
+            android.util.Log.w("InsightCard","Full chart profile unavailable, notes="+chart.notes+" rate="+rate);
+            return null;
         }
     }
     private static Rating decode(String output,String name,int id,Cache cache,float[] curve) {

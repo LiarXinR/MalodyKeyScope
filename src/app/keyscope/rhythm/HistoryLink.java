@@ -254,7 +254,7 @@ final class HistoryLink {
             return;
         }
         if(!showResult) return;
-        panel.message(playback?"成绩回放":"本局 OD 分析","正在核对回放与谱面…");
+        panel.message(playback?"成绩回放":"本局成绩","正在核对回放与谱面…");
         int token=settlement;
         if(playback && replayKey!=null && replayPayload!=null) {
             begin(replayKey,replayPayload);
@@ -263,7 +263,7 @@ final class HistoryLink {
         ui.postDelayed(()->{
             if(token!=settlement || resultId!=null) return;
             if(playback && replayKey!=null) begin(replayKey,replayPayload);
-            else panel.message("OD 分析","未确认结算记录，可在 App 中读取已保存回放。");
+            else panel.message("成绩换算","未确认结算记录，可在 App 中读取已保存回放。");
         },6500);
     }
     void capture(String key,String payload,boolean watching) {
@@ -305,7 +305,7 @@ final class HistoryLink {
                 ui.postDelayed(()->{
                     if(token!=settlement || panel.closed) return;
                     if(retry<3 && (store.inventory.isEmpty() || (!historical && payload==null))) attempt(token,retry+1);
-                    else panel.message(historical?"成绩回放":"本局 OD 分析",reason(e));
+                    else panel.message(historical?"成绩回放":"本局成绩",reason(e));
                 },600L*(retry+1));
             }
         });

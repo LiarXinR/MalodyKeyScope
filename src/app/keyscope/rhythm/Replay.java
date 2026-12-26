@@ -1,6 +1,6 @@
 package app.keyscope.rhythm;
 
-import java.io.IOException;
+import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.*;
@@ -8,6 +8,27 @@ import static app.keyscope.rhythm.Chart.require;
 
 /** Local .mrv reader, limited to score, timing and 4K gameplay records. */
 final class Replay {
+    static final int LIMIT=16*1024*1024;
+    static final String TOO_LARGE="回放文件超过 16 MiB 上限";
+    // Replays include frame data. A long course can be much larger than its chart.
+    static byte[] read(InputStream stream,long size) throws IOException {
+        try(InputStream in=stream) {
+            require(size<=LIMIT,TOO_LARGE);
+            if(size>0) {
+                byte[] bytes=new byte[(int)size];
+                new DataInputStream(in).readFully(bytes);
+                require(in.read()==-1,"回放大小已变化，请重试");
+                return bytes;
+            }
+            ByteArrayOutputStream out=new ByteArrayOutputStream();
+            byte[] buf=new byte[16384];
+            for(int n;(n=in.read(buf))!=-1;){
+                require(out.size()+n<=LIMIT,TOO_LARGE);
+                out.write(buf,0,n);
+            }
+            return out.toByteArray();
+        }
+    }
     private static final String BAD="回放损坏或字段格式不支持";
     private static final class Fields {
         final byte[] data;
@@ -65,6 +86,27 @@ final class Replay {
     long scoreTime;
     int mods,score,combo,pauses;
     double rate,acc;
+    private int judgeSpeed=100;
+    int level;
+    boolean pro;
+    MalodyAcc malody;
+    static final class MalodyAcc {
+        // Ordinary A-E, followed by Pro A-E. Limits are exclusive, in real milliseconds.
+        static final int[][] WINDOWS={{65,105,150},{55,95,140},{45,85,130},{37,77,122},{29,69,114},
+                {56,96,130},{46,86,120},{36,76,110},{28,68,102},{20,60,94}};
+        final int[] totals=new int[10];
+        int count;
+        static int weight(int index,double error) {
+            int[] w=WINDOWS[index];
+            return error<w[0]?100:error<w[1]?75:error<w[2]?40:0;
+        }
+        void add(int offset,boolean noInput,int speed) {
+            double error=noInput?Double.POSITIVE_INFINITY:Math.abs(offset*100.0/speed);
+            for(int i=0;i<totals.length;i++) totals[i]+=weight(i,error);
+            count++;
+        }
+        double percent(int index){return count==0?100:totals[index]/(double)count;}
+    }
     private final int[] heads=new int[4];
     final List<Action> actions=new ArrayList<>();
     Replay() {raw=null;}
@@ -83,7 +125,7 @@ final class Replay {
         Action(int t,int k,boolean d){time=t;lane=k;down=d;}
     }
     Replay(byte[] raw) throws IOException {
-        require(raw.length<=Chart.LIMIT,BAD);
+        require(raw.length<=LIMIT,TOO_LARGE);
         this.raw=raw;
         Fields f=new Fields(raw,0,raw.length);
         boolean saved=false,speed=false;
@@ -98,10 +140,12 @@ final class Replay {
                 while(s.next()) switch(s.field) {
                     case 1:require(s.number()==0,"仅支持 Key 模式");break;
                     case 2:mods=s.number();break;
+                    case 4:level=s.number();break;
                     case 5:score=s.number();break;
                     case 6:combo=s.number();break;
                     case 11:acc=s.decimal();break;
                     case 12:scoreTime=Integer.toUnsignedLong(s.number());break;
+                    case 16:pro=s.number()!=0;break;
                     case 18:float completed=s.decimal();require(completed==0 || completed==1,"回放未完成全谱");break;
                 }
             } else if(f.field==10) {
@@ -110,7 +154,10 @@ final class Replay {
             }
         }
         require(saved && md5!=null && combo>=0 && score>=0,BAD);
-        if(!speed) rate=(mods&32)!=0?1.5:(mods&16)!=0?1.2:(mods&256)!=0?.8:1;
+        // Turbo preserves real-time windows by scaling the chart clock thresholds.
+        // Dash/Rush keep chart thresholds fixed, tightening real-time windows.
+        if(speed) judgeSpeed=(int)Math.round(100*rate);
+        else rate=(mods&32)!=0?1.5:(mods&16)!=0?1.2:(mods&256)!=0?.8:1;
         require(rate>=.05 && rate<=10,"无效回放倍率");
     }
     Chart match(byte[] bytes) throws Exception {
@@ -125,11 +172,22 @@ final class Replay {
     }
     // Only a neutral rewind with no scoring events is safe to discard.
     void decode(Chart c) throws IOException {
-        actions.clear();pauses=0;
+        actions.clear();pauses=0;malody=null;
+        int[][] times=new int[4][];
+        Arrays.fill(heads,0);
+        for(Rework.Note n:c.objects) heads[n.k]++;
+        for(int k=0;k<4;k++) times[k]=new int[heads[k]];
+        Arrays.fill(heads,0);
+        for(int i=0;i<c.objects.size();i++) {
+            int k=c.objects.get(i).k;
+            times[k][heads[k]++]=c.malodyHead(i);
+        }
+        for(int[] lane:times) Arrays.sort(lane);
+        MalodyAcc converted=new MalodyAcc();
         Arrays.fill(heads,0);
         int[] ends=new int[4];Arrays.fill(ends,Integer.MIN_VALUE);
         int held=0,guard=0,high=Integer.MIN_VALUE,prev=high,index=0,inputs=0;
-        boolean recovering=false;
+        boolean recovering=false,clockJitter=false;
         Fields row=new Fields(raw,0,raw.length);
         while(row.next()) if(row.field==9) {
             Fields f=row.child();
@@ -139,7 +197,12 @@ final class Replay {
                 if(f.field==2) seq=f.number();
             }
             require(index<400000 && seq==index++,"回放记录序号不连续或记录过多");
-            if(time<prev) {
+            // A short backwards timestamp in touch telemetry alone has no
+            // effect on the ordered key stream. Never discard scoring inputs.
+            if(time>=high) clockJitter=false;
+            if(time<prev && !recovering && guard==0 && (long)high-time<=25)
+                clockJitter=true;
+            if(time<prev && !clockJitter) {
                 require(!recovering && guard==0 && held==0 && ++pauses<=256,"暂停时按键状态不明");
                 for(Rework.Note n:c.objects)
                     require(!(n.hold && n.h<=high && high<n.t && ends[n.k]<n.h),"暂停跨越未结束的长条");
@@ -153,22 +216,32 @@ final class Replay {
                 Fields cell=f.child();
                 while(cell.next()) {
                     int tag=cell.field;
+                    if(clockJitter) require(tag==21,"回放时间倒退期间存在按键或判定");
                     if(recovering) require(tag==1||tag==2||tag==11||tag==12||tag==32,"暂停倒带期间存在判定或计分");
                     if(tag==1 || tag==2) {
-                        int k=cell.number(),bit=1<<k;
+                        int k=cell.number();
                         require(k>=0 && k<4 && ++inputs<=400000,"按键列号或数量不支持");
+                        if((mods&4)!=0) k=3-k;
+                        int bit=1<<k;
                         if((guard&bit)!=0){if(tag==2) guard&=~bit;continue;}
                         held=tag==1?held|bit:held&~bit;
                         if(!recovering) actions.add(new Action(time,k,tag==1));
                     } else if(tag==31) {
-                        int k=0,timing=0;
+                        int k=0,timing=0,interaction=0;
                         Fields hit=cell.child();
                         while(hit.next()) {
                             if(hit.field==1) k=hit.number();
+                            if(hit.field==2) interaction=hit.number();
                             if(hit.field==3) timing=hit.number();
                         }
+                        if((mods&4)!=0) k=3-k;
                         require(k>=0 && k<4 && (guarded&(1<<k))==0,"判定列号或暂停状态异常");
-                        if((timing&31)!=0) heads[k]++;
+                        int grade=timing&31;
+                        if(grade!=0) {
+                            require(heads[k]<times[k].length,"各列判定数与原谱不符，可能存在变换或记录不全");
+                            int target=times[k][heads[k]++];
+                            converted.add(time-target,grade==1 && interaction==0,judgeSpeed);
+                        }
                         if((timing&2048)!=0) ends[k]=time;
                     }
                 }
@@ -185,6 +258,7 @@ final class Replay {
         }
         require(high>=(held==0?lastHead:c.last)-190*rate,"回放未覆盖谱面结尾");
         for(int n:heads) require(n==0,"各列判定数与原谱不符，可能存在变换或记录不全");
+        malody=converted;
     }
     boolean transformed(){return (mods&~(1|8|16|32|64|256|512|1024))!=0;}
 }

@@ -51,7 +51,25 @@ public class ReplayCheck {
         if(keys.closest(100)!=0 || keys.closest(101)!=0 || keys.closest(180)!=2)
             throw new AssertionError("chord seek");
     }
+    private static void checkMalody() {
+        int[][] limits={{65,105,150},{55,95,140},{45,85,130},{37,77,122},{29,69,114},
+                        {56,96,130},{46,86,120},{36,76,110},{28,68,102},{20,60,94}};
+        int[] values={100,75,40,0};
+        for(int i=0;i<10;i++) for(int j=0;j<3;j++) {
+            int x=limits[i][j];
+            if(Replay.MalodyAcc.weight(i,x-1)!=values[j] ||
+               Replay.MalodyAcc.weight(i,x)!=values[j+1]) throw new AssertionError("exclusive window");
+        }
+        Replay.MalodyAcc m=new Replay.MalodyAcc();
+        m.add(50,false,100);
+        if(m.percent(2)!=75) throw new AssertionError("Dash chart clock");
+        m.add(-50,false,120);
+        m.add(54,false,120);
+        m.add(131,true,120);
+        if(m.count!=4 || m.percent(2)!=62.5) throw new AssertionError("Turbo, boundary or automatic miss");
+    }
     public static void main(String[] args) throws Exception {
+        checkMalody();
         checkPacing();
         checkTiming();
         String mc="{\"meta\":{\"mode\":0,\"mode_ext\":{\"column\":4}},"+
@@ -67,6 +85,7 @@ public class ReplayCheck {
         if(svLocal.scroll.size()!=2 || svLocal.tempo.size()!=1 || svLocal.section(100,400).scroll.get(100d)!=-50)
             throw new AssertionError("osu SV inheritance");
         Chart timing=Chart.parse(mc.getBytes(java.nio.charset.StandardCharsets.UTF_8),true);
+        if(timing.objects.get(1).h!=312 || timing.malodyHead(1)!=313) throw new AssertionError("separate MC clocks");
         String withMusic=mc.replace("\"note\":[","\"note\":[{\"type\":1,\"beat\":[0,0,1],\"sound\":\"song.ogg\",\"offset\":272},");
         Chart bgm=Chart.parse(withMusic.getBytes(java.nio.charset.StandardCharsets.UTF_8),true);
         if(bgm.audioStart!=272 || !"song.ogg".equals(bgm.audioName) || bgm.first!=timing.first)
@@ -86,10 +105,12 @@ public class ReplayCheck {
         ImportFile.check("TEST.MRV",-1,true);
         ImportFile.check("map.osu",200,false);ImportFile.check("map.MC",300,false);
         try {ImportFile.check("test.mrv",0,true);throw new AssertionError("empty");}catch(IOException expected){}
-        try {ImportFile.check("test.mrv",Chart.LIMIT+1,true);throw new AssertionError("size");}catch(Chart.TooLarge expected){}
-        try {ImportFile.read(new ByteArrayInputStream(new byte[]{80,75,3,4,0}));throw new AssertionError("renamed APK");}
+        ImportFile.check("test.mrv",Replay.LIMIT,true);
+        try {ImportFile.check("test.mrv",Replay.LIMIT+1,true);throw new AssertionError("size");}catch(IOException expected){}
+        try {ImportFile.check("test.mc",Chart.LIMIT+1,false);throw new AssertionError("chart size");}catch(Chart.TooLarge expected){}
+        try {ImportFile.read(new ByteArrayInputStream(new byte[]{80,75,3,4,0}),true,-1);throw new AssertionError("renamed APK");}
         catch(IOException expected){}
-        if(!java.util.Arrays.equals(ImportFile.read(Files.newInputStream(Paths.get(args[0]))),Files.readAllBytes(Paths.get(args[0]))))
+        if(!java.util.Arrays.equals(ImportFile.read(Files.newInputStream(Paths.get(args[0])),true,-1),Files.readAllBytes(Paths.get(args[0]))))
             throw new AssertionError("replay import");
         Options o=new Options(null,Options.DEFAULTS);
         for(int mask=0;mask<4;mask++){
@@ -197,6 +218,22 @@ public class ReplayCheck {
         }
         String id=r.md5+"/0000099999/0000001234";
         ReplayStore.Analysis match=store.latest(id,1,()->false);
+        // Append a valid unknown protobuf field with a 4 MiB body to the small fixture.
+        byte[] original=Files.readAllBytes(saved);
+        try {
+            Files.write(saved,new byte[]{122,(byte)128,(byte)128,(byte)128,2},StandardOpenOption.APPEND);
+            Files.write(saved,new byte[4*1024*1024],StandardOpenOption.APPEND);
+            long len=Files.size(saved);
+            for(long size:new long[]{-1,len}) {
+                Replay imported=new Replay(ImportFile.read(Files.newInputStream(saved),true,size));
+                imported.match(Files.readAllBytes(chart.toPath()));
+                if(imported.bytes()!=len) throw new AssertionError("truncated course");
+            }
+            if(store.page(0,r.md5,new ReplayStore.Index(),()->false).total!=1 ||
+               store.latest(id,1,()->false).r.bytes()!=len ||
+               store.recorded(id,null,true,0,()->false).r.bytes()!=len)
+                throw new AssertionError("long course file fallback");
+        } finally {Files.write(saved,original);}
         ReplayStore.Page first=store.page(0,()->false);
         ByteArrayOutputStream pageBytes=new ByteArrayOutputStream();
         first.write(new DataOutputStream(pageBytes));
@@ -278,6 +315,9 @@ public class ReplayCheck {
             ByteArrayOutputStream output=new ByteArrayOutputStream();
             ReplayStore.write(new DataOutputStream(output),item);
             ReplayStore.Analysis loaded=ReplayStore.receive(new DataInputStream(new ByteArrayInputStream(output.toByteArray())),manual);
+            if(loaded.r.malody.count!=c.notes || loaded.r.pro!=r.pro || loaded.r.level!=r.level ||
+               !java.util.Arrays.equals(loaded.r.malody.totals,match.r.malody.totals))
+                throw new AssertionError("manual and linked Malody ACC results differ");
             if(!loaded.c.snap(1000).equals("正拍") || !loaded.c.interval(1000,1125).equals("16分"))
                 throw new AssertionError("osu beat grid IPC");
             if(!loaded.r.identity().equals(r.identity()) || loaded.r.scoreTime!=1234 || !Review.aligned(match,loaded) ||

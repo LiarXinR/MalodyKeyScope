@@ -54,4 +54,4 @@ for invalid in (raw[:-1],b'\x80'*11,raw.replace(frames[7],b'')):
     q.write_bytes(invalid)
     assert run().returncode!=0
 q.write_bytes(raw)
-print('PASS: 60/120/144 FPS pacing across four display rates, history search, title sorting, paging, 8-entry LRU, same-chart comparison, audio clock, per-note timing, .mrv matching and pause, 202 OD / tail results against PC, rejected malformed and missing records')
+print('PASS: Malody A-E / Pro boundaries and transport, large local replay, 60/120/144 FPS pacing, history, 8-entry LRU, same-chart comparison, audio clock, per-note timing, .mrv matching and pause, 202 OD / tail results against PC, rejected malformed and missing records')

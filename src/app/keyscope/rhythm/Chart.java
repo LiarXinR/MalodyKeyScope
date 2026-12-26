@@ -45,6 +45,11 @@ final class Chart {
     int keys, notes, holds, first, last;
     double od=-1;
     final List<Rework.Note> objects=new ArrayList<>();
+    // Keep the PC-compatible truncated clock for OD. Malody rounds each MC head.
+    final BitSet roundedUp=new BitSet(),roundedDown=new BitSet();
+    int malodyHead(int i) {
+        return objects.get(i).h+(roundedUp.get(i)?1:roundedDown.get(i)?-1:0);
+    }
     final Map<Double,Double> stars=new HashMap<>();
     private final Map<Double,Double> danielStars=new HashMap<>();
     private final Map<Double,Double> azusaScores=new HashMap<>();
@@ -326,13 +331,16 @@ final class Chart {
     static double clock(Event e,double beat) {
         return 1000.0*(60.0/e.bpm)*(beat-e.beat)+e.offset;
     }
-    static int at(List<Event> time,double beat) throws IOException {
+    private static double exactTime(List<Event> time,double beat) {
         int lo=0, hi=time.size();
         while(hi-lo>1) {
             int m=(lo+hi)>>>1;
             if(time.get(m).beat<=beat) lo=m; else hi=m;
         }
-        return ms(clock(time.get(lo),beat));
+        return clock(time.get(lo),beat);
+    }
+    static int at(List<Event> time,double beat) throws IOException {
+        return ms(exactTime(time,beat));
     }
     void mc(JsonReader r) throws IOException {
         od=8;
@@ -371,7 +379,13 @@ final class Chart {
             starts.add((long)at(time,n.beat)*32+n.col);
         }
         for(Event n:items) if(n.type==0) {
-            int t=at(time,n.beat), end=t;
+            double head=exactTime(time,n.beat);
+            int t=ms(head), end=t;
+            if(replayClock) {
+                long rounded=Math.round(head);
+                if(rounded>t) roundedUp.set(notes);
+                if(rounded<t) roundedDown.set(notes);
+            }
             if(!Double.isNaN(n.end)) {
                 require(n.end>n.beat,"无效长条");
                 end=at(time,n.end);

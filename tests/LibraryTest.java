@@ -46,7 +46,7 @@ class Panel {
     void menuHeader(int count,boolean stars,boolean desc,boolean computing,double speed){
         byModel=stars;this.desc=desc;message("menu","");
     }
-    void status(String s){if(s.contains("个监听目录")) scans++;}
+    void status(String s){if(s.isEmpty() || s.equals("谱库扫描未完成")) scans++;}
     int readerStatus,matched;
     void selectionStatus(String status,String detail){
         readerStatus=GameSupport.selection(status);

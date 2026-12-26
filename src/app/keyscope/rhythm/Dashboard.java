@@ -285,7 +285,7 @@ final class Dashboard {
             notice.setText("游戏联动已关闭，仍可预览和调整设置。");
             notice.setVisibility(options.has(Options.ENABLED)?View.GONE:View.VISIBLE);
         }
-        if(sample!=null) sample.update(options,prefs);
+        if(sample!=null) sample.update(options);
     }
     private void choice(LinearLayout box,String title,String[] choices,int selected,java.util.function.IntConsumer change){
         TextView anchor=label(box,"",15,WHITE,false);
@@ -404,9 +404,8 @@ final class Dashboard {
     private void general(){
         LinearLayout left=page;
         LinearLayout display=section("结算分析");
-        Switch settlement=setting(display,"结算时显示 OD 换算成绩",prefs.getBoolean("result",true));
+        Switch settlement=setting(display,"结算时显示成绩换算",prefs.getBoolean("result",true));
         settlement.setOnCheckedChangeListener((v,on)->prefs.edit().putBoolean("result",on).apply());
-        label(display,"游玩或回放结束后显示本局的参考成绩。",13,MUTED,false);
         LinearLayout playback=section(left,"App 帧率");
         LinearLayout rates=row(playback);
         TextView[] buttonsByRate=new TextView[ReplayFrames.TARGETS.length];
@@ -435,7 +434,7 @@ final class Dashboard {
             .putInt("danX",990).putInt("danY",55).putInt("danScale",100)
             .putInt("candidateModel",options.slots[0]).putBoolean("candidateByModel",false)
             .putBoolean("candidateDesc",false).putBoolean("result",true)
-            .putInt("od",80).putBoolean("tails",true).remove("appFps").apply();
+            .putInt("od",80).putBoolean("tails",true).remove("appFps").remove("malodyAcc").apply();
         a.loadTargetFps();
         refreshJudge();
         HistoryLink.pushJudge(od,tails);
@@ -524,7 +523,7 @@ final class Dashboard {
         refreshConnection();
         label(box,"这里只显示游戏和模块更新后的记录。想核对当前难度，可在「卡片设置」中开启「显示谱面匹配和连接状态」。",14,MUTED,false);
         LinearLayout help=section("卡片怎么用");
-        label(help,"在 LSPosed 中只勾选 Malody V，安装或更新后重启游戏。\n\n卡片在主菜单自动收起，进入选谱时展开。点过「隐藏」后，双击游戏左上角即可恢复。\n\n拖动标题可以移动卡片。长按标题或收起后的小按钮，可以选谱、跟随游戏或刷新谱库。\n\n单份谱面或回放上限 4 MiB，不计音频和背景。",14,MUTED,false);
+        label(help,"在 LSPosed 中只勾选 Malody V，安装或更新后重启游戏。\n\n卡片在主菜单自动收起，进入选谱时展开。点过「隐藏」后，双击游戏左上角即可恢复。\n\n拖动标题可以移动卡片。长按标题或收起后的小按钮，可以选谱、跟随游戏或刷新谱库。\n\n单份谱面上限 4 MiB，本地回放上限 16 MiB，不计音频和背景。超过 4 MiB 的回放需要游戏已保存本地文件。",14,MUTED,false);
     }
     private final Review review;
     private Review.Details detailA=new Review.Details(),detailB=new Review.Details();
@@ -537,6 +536,8 @@ final class Dashboard {
     private ReplayScreen screen;
     private AlertDialog comparisonDialog;
     private LinearLayout reviewPanel,statPanel,compareRow,changesRow;
+    private LinearLayout accBox;
+    private Replay accCurrent,accReference;
     private Review.Changes changes;
     private TextView slot,focus,detailText,referenceText,stats,description,summaryA,summaryB,delta;
     private SeekBar scrub;
@@ -569,7 +570,12 @@ final class Dashboard {
         retryMatch.setMinHeight(dp(44));
         retryMatch.setOnClickListener(v->{if(replay!=null) linked(replay);});
         retryMatch.setVisibility(replay==null?View.GONE:View.VISIBLE);
-        LinearLayout config=section("判定设置");
+        LinearLayout selector=section("成绩换算");
+        LinearLayout modes=row(selector);
+        TextView malody=action(modes,"Malody ACC",true,null);
+        TextView mania=action(modes,"osu!mania",false,null);
+        accBox=layout(false);selector.addView(accBox);
+        LinearLayout config=section("osu!mania 判定设置");
         label(config,"按 osu!mania stable 的 ScoreV1 规则换算，仅供参考。游戏里的原成绩会保留。",13,MUTED,false);
         TextView value=label(config,fmt("目标 OD  %.1f   ·   %s",od/10.,Rejudge.window(od)),15,CYAN,true);
         SeekBar slider=new SeekBar(a);Appearance.tint(slider);slider.setMax(100);slider.setProgress(od);
@@ -586,12 +592,21 @@ final class Dashboard {
         config.addView(slider,new LinearLayout.LayoutParams(MATCH_PARENT,dp(44)));
         toggle(config,"长条尾判",0);
         label(config,"开启后同时判定按下和松开，关闭后只看按下时机。两局对比使用相同的 OD 和长条设置，调整后同步到结算卡片。",13,MUTED,false);
-        LinearLayout out=section("换算成绩");
+        LinearLayout out=section("ScoreV1 换算成绩");
+        java.util.function.Consumer<Boolean> display=useMalody->{
+            Appearance.button(malody,useMalody);Appearance.button(mania,!useMalody);
+            accBox.setVisibility(useMalody?View.VISIBLE:View.GONE);
+            config.setVisibility(useMalody?View.GONE:View.VISIBLE);
+            out.setVisibility(useMalody?View.GONE:View.VISIBLE);
+        };
+        malody.setOnClickListener(v->{prefs.edit().putBoolean("malodyAcc",true).apply();display.accept(true);});
+        mania.setOnClickListener(v->{prefs.edit().putBoolean("malodyAcc",false).apply();display.accept(false);});
+        display.accept(prefs.getBoolean("malodyAcc",true));
         summaryA=label(out,"",16,CYAN,true);
         summaryB=label(out,"",16,Appearance.GOLD,true);
         delta=label(out,"",14,WHITE,true);
         description=label(out,"",13,MUTED,false);
-        reviewPanel=section("回放时间轴");
+        reviewPanel=section("回放时间轴 · osu!mania 判定");
         difficulty=new ReplayDifficulty(a);
         reviewPanel.addView(difficulty,new LinearLayout.LayoutParams(MATCH_PARENT,dp(30)));
         LinearLayout transport=row(reviewPanel);
@@ -659,6 +674,8 @@ final class Dashboard {
         difficultySource=null;difficultyTask=null;
         if(tab!=1) return;
         summaryA.setText("等待载入成绩");summaryB.setVisibility(View.GONE);
+        accCurrent=accReference=null;
+        accBox.removeAllViews();label(accBox,"选择一条成绩，查看普通和 Pro 的 A–E 档 ACC。",14,MUTED,false);
         delta.setVisibility(View.GONE);description.setText("");
         reviewPanel.setVisibility(View.GONE);statPanel.setVisibility(View.GONE);
         timeline.clear();
@@ -1011,6 +1028,15 @@ final class Dashboard {
         final ReplayStore.Analysis first=review.a,second=review.b;
         if(tab!=1 || first==null) return;
         slotsInfo();summaryA.setText("正在换算成绩…");summaryB.setVisibility(View.GONE);
+        if(accCurrent!=first.r || accReference!=(second==null?null:second.r)) {
+            accCurrent=first.r;accReference=second==null?null:second.r;
+            accBox.removeAllViews();
+            accBox.addView(new AccTable(a,accCurrent,"当前成绩",false));
+            if(accReference!=null) {
+                divider(accBox);
+                accBox.addView(new AccTable(a,accReference,"参照成绩",false));
+            }
+        }
         delta.setVisibility(View.GONE);description.setText("");
         left=right=null;
         reviewPanel.setVisibility(View.GONE);statPanel.setVisibility(View.GONE);

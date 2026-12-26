@@ -143,11 +143,12 @@ final class Library {
                 String summary=found.isEmpty()?"chart 中未找到 .mc / .osu":
                         found.size()+" 张谱  ·  "+watches.size()+" 个监听目录"+(partial?"  ·  部分扫描":"");
                 Log.i("InsightCard",summary);
+                String notice=found.isEmpty()?summary:partial?"谱库扫描未完成":"";
                 ChartPaths index=new ChartPaths(root,found);
                 ui.post(()->{if(token==generation) {
                     scanDone();
                     paths=index;
-                    files.clear();files.addAll(found);panel.status(summary);
+                    files.clear();files.addAll(found);panel.status(notice);
                     inventory=found;
                     if(room && roomKey!=null) matchRoom(roomKey);
                     if(pickAfterScan) {pickAfterScan=false;panel.pick();}

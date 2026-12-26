@@ -6,7 +6,7 @@
 
 **给 Malody V 安卓玩家的谱面分析与回放工具**
 
-[**下载 APK · 1.0.0-preview**](https://github.com/LiarXinR/MalodyKeyScope/releases/download/v1.0.0-preview/KeyScope-1.0.0-preview-release.apk)　·　[版本说明](https://github.com/LiarXinR/MalodyKeyScope/releases/tag/v1.0.0-preview)　·　[更新说明](CHANGELOG.md)　·　[使用指南](GUIDE.md)　·　[常见问题](GUIDE.md#常见问题)
+[**下载 APK · 1.0.1-preview**](https://github.com/LiarXinR/MalodyKeyScope/releases/download/v1.0.1-preview/KeyScope-1.0.1-preview-release.apk)　·　[版本说明](https://github.com/LiarXinR/MalodyKeyScope/releases/tag/v1.0.1-preview)　·　[更新说明](CHANGELOG.md)　·　[使用指南](GUIDE.md)　·　[常见问题](GUIDE.md#常见问题)
 
 </div>
 
@@ -17,7 +17,7 @@
 | 这张谱适合我吗？主要考速度、叠键还是长条？ | [选歌分析卡](GUIDE.md#选歌与候选难度) · 星数、参考段位、键型、BPM 和密度 |
 | 整首都难，还是只有一段特别难？ | [选段与倍率](GUIDE.md#选段与倍率) · 框选时间段，比较平均难度、峰值和变速结果 |
 | 刚才那串长条有多难？ | [实时难度小窗](GUIDE.md#实时难度小窗) · 跟随游玩或回放进度更新 |
-| 刚才哪一键抢拍了？这次多拿的分来自哪里？ | [成绩回放](GUIDE.md#逐键复盘) · 按键误差、同谱对比、OD 换算 |
+| 刚才哪一键抢拍了？换个判定能有多少 ACC？ | [成绩回放](GUIDE.md#逐键复盘) · 按键误差、同谱对比、Malody ACC 和 OD 换算 |
 
 ## 下载与安装
 
@@ -77,7 +77,8 @@
 - **找成绩**　跟随最新一局、查看最近 5 局，或按曲名、难度、曲师搜索历史记录。也可以手动打开 `.mrv` 回放。
 - **看时间轴**　在普通或全屏预览中播放、暂停、拖动定位。点音符查看按下和松开时间，区分抢拍、慢拍和漏键。
 - **对比同谱**　选择同一张谱、同一难度的两次成绩，跳转到判定变好或变差的音符，看看哪些 MISS 被救回，哪些地方又失误了。
-- **换算 OD**　对完整且匹配的 4K Key 回放，可调整判定严格度和长条尾判，查看按 osu!mania stable ScoreV1 规则估算的分数与准确率。游戏原成绩保持不变。
+- **换个判定看 ACC**　结算卡片和 App 都能查看同一局在 Malody 普通和 Pro 各 A–E 档下的估算准确率。Pro 按皮肤公式估算，尚待游戏实测。
+- **换算 OD**　切换到 osu!mania，调整 OD 和长条尾判，查看 stable ScoreV1 参考成绩。两种换算均需完整且匹配的 4K Key 回放，游戏原成绩保持不变。
 
 [逐键复盘](GUIDE.md#逐键复盘) · [同谱成绩对比](GUIDE.md#同谱成绩对比) · [结算与判定设置](GUIDE.md#结算与判定设置)
 
