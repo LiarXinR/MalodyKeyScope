@@ -123,6 +123,7 @@ final class Panel {
     }
     Panel(Activity a,boolean game) {
         this.a=a; this.game=game; density=a.getResources().getDisplayMetrics().density;
+        Analyser.storage(a.getCacheDir());
         library=game?new Library(this,a.getExternalFilesDir(null)):null;
         history=game?new HistoryLink(this):null;
         live=game?new UnityScene(this):null;
@@ -279,6 +280,7 @@ final class Panel {
         model=savedModel>=0 && savedModel<Rating.MODELS.length?savedModel:next.selected(options,model);
         savedModel=-1;
         options=next;
+        if(game) library.setThreads(next.threads());
         boolean enabled=next.has(Options.ENABLED);
         if(!enabled) hud.stop();
         android.util.Log.i("InsightCard","Display settings "+next.order()+" flags "+next.flags);
@@ -567,7 +569,7 @@ final class Panel {
         };
         // A menu score can be shown immediately while the optional pattern pass runs.
         Rating hit=whole==c?Analyser.ready(c.contentId,speed,algorithm,window,composition,false):null;
-        boolean complete=hit!=null && (!(patterns||sv) || !hit.patterns.isEmpty());
+        boolean complete=hit!=null && hit.curve!=null && (!(patterns||sv) || !hit.patterns.isEmpty());
         if(hit!=null) {
             paint.accept(hit,hit.curve);
             if(complete && (!compare || speed==1)) return;
@@ -611,7 +613,7 @@ final class Panel {
     boolean detectVibro(){return !options.has(Options.NO_VIBRO);}
     int activeModel(){return model;}
     boolean windowLn(){return options.has(Options.WINDOW_LN);}
-    boolean lnComposition(){return windowLn() && options.has(Options.LN_COMPOSITION);}
+    private Boolean modelsExpanded;
     private void modelRow(Runnable change){
         LinearLayout models=stack(true);
         for(int i:options.slots) cell(models,modelButton(i,change),32);
@@ -622,10 +624,12 @@ final class Panel {
             if(count++%3==0) {line=stack(true);extra.addView(line);}
             cell(line,modelButton(i,change),32);
         }
-        boolean custom=model!=options.slots[0] && model!=options.slots[1] && model!=options.slots[2];
-        extra.setVisibility(custom?View.VISIBLE:View.GONE);
-        TextView more=button(custom?"精简 ▴":"更多 ▾",v->{
+        if(modelsExpanded==null)
+            modelsExpanded=model!=options.slots[0] && model!=options.slots[1] && model!=options.slots[2];
+        extra.setVisibility(modelsExpanded?View.VISIBLE:View.GONE);
+        TextView more=button(modelsExpanded?"精简 ▴":"更多 ▾",v->{
             boolean expand=extra.getVisibility()!=View.VISIBLE;
+            modelsExpanded=expand;
             extra.setVisibility(expand?View.VISIBLE:View.GONE);
             ((TextView)v).setText(expand?"精简 ▴":"更多 ▾");
         });

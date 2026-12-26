@@ -318,6 +318,18 @@ final class Dashboard {
         label(windows,"也可以在游戏里拖动标题调整位置，拖动 ↘ 调整大小。",13,MUTED,false);
         placement(windows,false);divider(windows);placement(windows,true);
 
+        LinearLayout compute=section(left,"候选谱面计算");
+        LinearLayout threads=row(compute);
+        TextView[] lanes=new TextView[4];
+        for(int i=0;i<lanes.length;i++){
+            int n=i+1;
+            lanes[i]=action(threads,n+" 线程",options.threads()==n,v->{
+                options=options.withThreads(n);
+                SettingsReceiver.save(a,options);
+                for(TextView button:lanes) Appearance.button(button,button==v);
+            });
+        }
+        label(compute,"只影响按算法排序时同时分析的谱面数。建议先用 2 线程，发热时选 1 线程。按 NPS 排序只显示已有评级。",13,MUTED,false);
         LinearLayout playback=section(left,"App 帧率");
         LinearLayout rates=row(playback);
         TextView[] buttonsByRate=new TextView[ReplayFrames.TARGETS.length];
@@ -334,7 +346,7 @@ final class Dashboard {
         action(buttons,"打开谱面预览",false,v->a.startActivity(new Intent(a,Preview.class).putExtra("preview",true)));
         action(buttons,"恢复默认设置",false,v->new AlertDialog.Builder(a)
                 .setTitle("恢复默认设置？")
-                .setMessage("将重置算法、选段分析、识别开关、候选排序、卡片与小窗、App 帧率、OD 和长条尾判。\n\n保留谱面、历史成绩、回放文件和缓存。")
+                .setMessage("将重置算法、计算线程、选段分析、识别开关、候选排序、卡片与小窗、App 帧率、OD 和长条尾判。\n\n保留谱面、历史成绩、回放文件和缓存。")
                 .setNegativeButton("取消",null)
                 .setPositiveButton("确认恢复",(dialog,which)->restoreDefaults()).show());
     }

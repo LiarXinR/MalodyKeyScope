@@ -64,7 +64,11 @@ globalThis.insight = function(text, name, rate, featureJSON, includePatterns) {
     }
     // A previous model on this exact chart and rate already produced the curve.
     // The Java host retains its 128 display samples. Never retain raw graph arrays.
-    const base = f.reuse?.base ?? sunny(text,{...opts,withGraph:true},parser);
+    const base = f.reuse?.base ?? sunny(text,{...opts,withGraph:!f.menu},parser);
+    if (name === "#profile") {
+        const [details,sv]=includePatterns?patternFields(text):["",0];
+        return [displayProfile(base,parser,rate),details,sv].join("\t");
+    }
     let comp = null;
     if (Number.isFinite(f.comp)) {
         // Upstream grades the unrounded prediction; only the fusion input is rounded.
@@ -76,7 +80,10 @@ globalThis.insight = function(text, name, rate, featureJSON, includePatterns) {
         if (!comp) throw Error("Companella unavailable");
         r = comp;
     } else if (name !== "Sunny") {
-        if (name === "Azusa") opts.forceSunnyReferenceHo = true;
+        if (name === "Azusa") {
+            opts.forceSunnyReferenceHo = true;
+            if(f.daniel) opts.precomputedDanielResult=f.daniel;
+        }
         if (["Mixed","Polaris","Proj7k","SunnyWindow"].includes(name)) opts.precomputedSunnyResult = base;
         r = methods[name](text, opts, parser);
         if (name === "Mixed" && comp && r.mixedCompanellaPlan) r = fuse(r,comp);
@@ -125,7 +132,15 @@ globalThis.insight = function(text, name, rate, featureJSON, includePatterns) {
             Number.isFinite(numeric)?numeric:"NaN",curve,lnStar,composition,vibro?1:0,sv].join("\t");
     }
 
-    // Project Sunny's time-domain strain envelope onto the full chart clock.
+    const curve=f.reuse || f.menu ? "" : displayProfile(base,parser,rate);
+    const output=pack(r,used,name,curve);
+    if (!f.cache) return output;
+    const snapshot=f.reuse?"":JSON.stringify({base:{...base,graph:null},ln,composition});
+    return [output,snapshot,name==="Sunny"?"":pack(base,"Sunny","Sunny","")].join("\u001e");
+};
+
+// Project Sunny's time-domain strain envelope onto the full chart clock.
+function displayProfile(base,parser,rate) {
     const profile = Array(128).fill(0);
     if (base.graph) {
         const {times,values} = base.graph;
@@ -143,8 +158,5 @@ globalThis.insight = function(text, name, rate, featureJSON, includePatterns) {
             profile[i]=Math.max(profile[i],values[j]);
         }
     }
-    const output=pack(r,used,name,f.reuse ? "" : profile.map(x=>x.toFixed(4)).join(","));
-    if (!f.cache) return output;
-    const snapshot=f.reuse?"":JSON.stringify({base:{...base,graph:null},ln,composition});
-    return [output,snapshot,name==="Sunny"?"":pack(base,"Sunny","Sunny","")].join("\u001e");
-};
+    return profile.map(x=>x.toFixed(4)).join(",");
+}

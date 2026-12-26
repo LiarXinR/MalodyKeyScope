@@ -67,6 +67,20 @@ for(const [k,models] of [[4,["Sunny","Mixed","Azusa","Roxy","Daniel","Companella
         for(const n of models) {
             const [row]=insight(t,n,rate,JSON.stringify({...opts,cache:true,reuse}),false).split("\x1e");
             assert.deepEqual(restore(row),fresh(n),[k,n,ln,rate].join("/"));
+            const menu={...opts,composition:false,menu:true};
+            const reference=insight(t,n,rate,JSON.stringify({...opts,composition:false}),false).split("\t");
+            const [profile,patterns,sv]=insight(t,"#profile",rate,"{}",true).split("\t");
+            assert.equal(profile,reference[5]);
+            assert.deepEqual([patterns,sv],insight(t,"#patterns",1,"{}",false).split("\t"));
+            if(n==="Azusa"){
+                const dan=fresh("Daniel");
+                if(Number.isFinite(+dan[4]) && dan[2]==="Daniel")
+                    menu.daniel={star:+dan[0],numericDifficulty:+dan[4]};
+            }
+            const summary=insight(t,n,rate,JSON.stringify(menu),false).split("\t");
+            assert.equal(summary[5],"");
+            summary[5]=profile;
+            assert.deepEqual(summary,reference,"candidate "+[k,n,ln,rate].join("/"));
             comparisons++;
         }
         const detail=insight(t,"Sunny",rate,JSON.stringify(opts),true).split("\t");

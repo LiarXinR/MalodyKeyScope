@@ -15,12 +15,14 @@ final class Library {
     private final ExecutorService worker=background("InsightCharts");
     // Keep expensive estimates off the file/selection queue. Only feed the pool
     // one chart per lane, so large folders never pin every parsed chart in RAM.
-    private final int lanes=Runtime.getRuntime().availableProcessors()>=4?2:1;
-    private final ExecutorService estimates=Executors.newFixedThreadPool(lanes,job->{
+    private final ThreadPoolExecutor estimates=new ThreadPoolExecutor(1,4,15,TimeUnit.SECONDS,new LinkedBlockingQueue<>(),job->{
         Thread t=new Thread(job,"InsightCandidates");
         t.setPriority(Thread.NORM_PRIORITY-2);
         return t;
     });
+    void setThreads(int count){
+        estimates.setCorePoolSize(Math.max(1,Math.min(4,count)));
+    }
     private final ExecutorService scanner=background("InsightScan");
     static ExecutorService background(String name) {
         return Executors.newSingleThreadExecutor(job->{
@@ -87,6 +89,7 @@ final class Library {
     private int missingSamples;
     Library(Panel panel,File dir) {
         this.panel=panel;
+        estimates.allowCoreThreadTimeOut(true);
         root=dir==null?null:new File(dir,"chart");
     }
     private static boolean supported(String name) {
@@ -483,24 +486,24 @@ final class Library {
         for(Difficulty d:rows) {
             if(d.problem!=null || (d.rate==batch.speed && d.algorithm==batch.algorithm &&
                     d.window==batch.window && d.detectVibro==batch.detect)) continue;
-            Rating cached=Analyser.ready(d.contentId,batch.speed,batch.algorithm,batch.window,batch.composition,false);
+            Rating cached=Analyser.summary(d.contentId,batch.speed,batch.algorithm,batch.window,batch.detect);
             if(cached!=null) {
                 d.apply(cached,batch.algorithm,batch.speed,batch.window,batch.detect);
                 continue;
             }
-            d.star=d.numeric=Double.NaN;d.rank="";d.fallback=false;d.algorithm=-1;
+            d.star=d.numeric=Double.NaN;d.rank="";d.fallback=false;d.algorithm=-1;d.waiting=batch.analyse;
             batch.pending.add(d);
         }
         batch.remaining=batch.pending.size();
-        computing=batch.remaining>0;
+        computing=batch.analyse && batch.remaining>0;
         renderMenu();
         if(computing) panel.menuProgress(batch.speed,rows.size()-batch.remaining,rows.size());
-        for(int i=0;i<lanes;i++) batch.next();
+        for(int i=0;i<(batch.analyse?estimates.getCorePoolSize():1);i++) batch.next();
     }
     private final class MenuBatch {
         final int id,algorithm=panel.activeModel();
         final double speed=menuRate;
-        final boolean window=panel.windowLn(),detect=panel.detectVibro(),composition=panel.lnComposition();
+        final boolean analyse=byStar,window=panel.windowLn(),detect=panel.detectVibro();
         final ArrayDeque<Difficulty> pending=new ArrayDeque<>();
         int remaining;
         MenuBatch(int id){this.id=id;}
@@ -510,6 +513,12 @@ final class Library {
             Difficulty d=pending.removeFirst();
             worker.execute(()->{
                 if(id!=request) return;
+                // NPS order is complete already. Only consult the local cache.
+                Rating saved=Analyser.saved(d.contentId,speed,algorithm,window,detect);
+                if(saved!=null || !analyse){
+                    ui.post(()->finish(d,saved));
+                    return;
+                }
                 Chart chart;
                 try {chart=readChart(d.file);}
                 catch(Exception e){ui.post(()->finish(d,null));return;}
@@ -525,7 +534,7 @@ final class Library {
                         Rating value=null;
                         try {
                             if(chart.notes>=4 && chart.keys<=10)
-                                value=Analyser.compute(chart,speed,algorithm,false,window,composition);
+                                value=Analyser.candidate(chart,speed,algorithm,window,detect,()->id!=request);
                         } catch(RuntimeException | LinkageError ignored) {}
                         Rating result=value;
                         ui.post(()->finish(d,result));
@@ -535,7 +544,7 @@ final class Library {
         }
         void finish(Difficulty d,Rating result) {
             if(id!=request) return;
-            d.apply(result,algorithm,speed,window,detect);
+            if(result!=null || analyse) d.apply(result,algorithm,speed,window,detect);
             android.widget.TextView option=options.get(d);
             if(option!=null) option.setText(d.label());
             if(--remaining==0){
@@ -543,7 +552,7 @@ final class Library {
                 if(byStar) renderMenu();
                 else panel.menuReady(speed);
             } else {
-                panel.menuProgress(speed,menu.size()-remaining,menu.size());
+                if(analyse) panel.menuProgress(speed,menu.size()-remaining,menu.size());
                 next();
             }
         }

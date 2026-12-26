@@ -15869,7 +15869,11 @@ ${metaData.Version ?? metaData.version ?? ""}`.toLowerCase();
       const [Overall, Stream, Jumpstream, Handstream, Stamina, JackSpeed, Chordjack, Technical] = f.msd;
       opts.marathonCorrection = { durationS: f.seconds, ettValues: { Overall, Stream, Jumpstream, Handstream, Stamina, JackSpeed, Chordjack, Technical } };
     }
-    const base = f.reuse?.base ?? runSunnyEstimatorFromText(text, { ...opts, withGraph: true }, parser);
+    const base = f.reuse?.base ?? runSunnyEstimatorFromText(text, { ...opts, withGraph: !f.menu }, parser);
+    if (name === "#profile") {
+      const [details2, sv2] = includePatterns ? patternFields(text) : ["", 0];
+      return [displayProfile(base, parser, rate), details2, sv2].join("	");
+    }
     let comp = null;
     if (Number.isFinite(f.comp)) {
       const { danIndex, variant } = parsePrediction(f.comp);
@@ -15880,7 +15884,10 @@ ${metaData.Version ?? metaData.version ?? ""}`.toLowerCase();
       if (!comp) throw Error("Companella unavailable");
       r = comp;
     } else if (name !== "Sunny") {
-      if (name === "Azusa") opts.forceSunnyReferenceHo = true;
+      if (name === "Azusa") {
+        opts.forceSunnyReferenceHo = true;
+        if (f.daniel) opts.precomputedDanielResult = f.daniel;
+      }
       if (["Mixed", "Polaris", "Proj7k", "SunnyWindow"].includes(name)) opts.precomputedSunnyResult = base;
       r = methods[name](text, opts, parser);
       if (name === "Mixed" && comp && r.mixedCompanellaPlan) r = applyCompanellaToMixedResult(r, comp);
@@ -15904,7 +15911,7 @@ ${metaData.Version ?? metaData.version ?? ""}`.toLowerCase();
     }
     if (f.windowLN && f.composition && base.lnRatio === 0) composition = "RC 100%";
     const [details, sv] = includePatterns ? patternFields(text) : ["", 0];
-    function pack(r2, used2, name2, curve) {
+    function pack(r2, used2, name2, curve2) {
       let label = r2.estDiff || "";
       if (used2 === "XDC1" && !r2.unsupported && base.lnRatio >= 0.15 && !label.includes("||") && base.estDiff.includes("||"))
         label += " || " + base.estDiff.split("||").pop().trim();
@@ -15927,13 +15934,20 @@ ${metaData.Version ?? metaData.version ?? ""}`.toLowerCase();
         used2,
         details,
         Number.isFinite(numeric) ? numeric : "NaN",
-        curve,
+        curve2,
         lnStar,
         composition,
         vibro ? 1 : 0,
         sv
       ].join("	");
     }
+    const curve = f.reuse || f.menu ? "" : displayProfile(base, parser, rate);
+    const output = pack(r, used, name, curve);
+    if (!f.cache) return output;
+    const snapshot = f.reuse ? "" : JSON.stringify({ base: { ...base, graph: null }, ln, composition });
+    return [output, snapshot, name === "Sunny" ? "" : pack(base, "Sunny", "Sunny", "")].join("");
+  };
+  function displayProfile(base, parser, rate) {
     const profile = Array(128).fill(0);
     if (base.graph) {
       const { times, values } = base.graph;
@@ -15950,9 +15964,6 @@ ${metaData.Version ?? metaData.version ?? ""}`.toLowerCase();
         profile[i] = Math.max(profile[i], values[j]);
       }
     }
-    const output = pack(r, used, name, f.reuse ? "" : profile.map((x) => x.toFixed(4)).join(","));
-    if (!f.cache) return output;
-    const snapshot = f.reuse ? "" : JSON.stringify({ base: { ...base, graph: null }, ln, composition });
-    return [output, snapshot, name === "Sunny" ? "" : pack(base, "Sunny", "Sunny", "")].join("");
-  };
+    return profile.map((x) => x.toFixed(4)).join(",");
+  }
 })();

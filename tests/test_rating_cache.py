@@ -55,11 +55,39 @@ class CacheTest {
             assert Analyser.ready("chart0",1,1,true,false,true)==more;
             assert Analyser.ready("chart1",1,1,true,false,false)==null;
             assert Analyser.calls==204;
+            String hash="0123456789abcdef0123456789abcdef";
+            RatingStore store=new RatingStore(new java.io.File(a[0]));
+            String key="1/1.0/true/false";
+            Rating r=new Rating(7.354321,"Alpha / LN 7","Mixed","Jack");
+            r.numeric=Double.NaN;r.lnStar=4.8;r.vibro=true;r.sv=true;
+            r.curve=new float[128];r.curve[127]=7.34f;r.composition="LN 56%";
+            store.put(hash,key,r);
+            Analyser.storage(new java.io.File(a[0]));
+            Rating fromDisk=Analyser.saved(hash,1,1,true,true);
+            assert fromDisk.star==r.star && fromDisk.rank.equals(r.rank) && fromDisk.lnStar==4.8;
+            assert fromDisk.curve[127]==7.34f && Double.isNaN(fromDisk.numeric) && fromDisk.vibro && fromDisk.sv;
+            assert fromDisk.patterns.equals(r.patterns) && fromDisk.composition.equals(r.composition);
+            assert Analyser.saved(hash,1.1,1,true,true)==null && Analyser.saved(hash,1,2,true,true)==null;
+            assert Analyser.saved(hash,1,1,false,true)==null;
+            assert Analyser.saved(hash.replace('0','f'),1,1,true,true)==null;
+            Chart persisted=file(400);persisted.contentId=hash;
+            assert Analyser.compute(persisted,1,1,true,true).star==r.star && Analyser.calls==204;
+            java.io.File f=new java.io.File(a[0],"keyscope-ratings").listFiles()[0];
+            try(java.io.RandomAccessFile b=new java.io.RandomAccessFile(f,"rw")){b.writeInt(123);}
+            assert store.get(hash,key)==null;
+            assert Analyser.candidate(file(402),1,1,true,true,()->true)==null && Analyser.calls==204;
+            Options o=new Options("102",Options.DEFAULTS);
+            for(int n=1;n<=4;n++){
+                Options fresh=o.withThreads(n);
+                assert fresh.threads()==n && fresh.withSlot(0,3).threads()==n && fresh.liveFlags()==o.liveFlags();
+                assert (fresh.flags&Options.DEFAULTS)==Options.DEFAULTS;
+            }
+            System.out.println("PASS: durable score, exact round-trip, damaged file, settings, cancellation");
             System.out.println("PASS: coalesced requests, cross-parse hit, isolated options/rates, Sunny side result, pattern enrichment and 200-entry LRU");
         } finally {pool.shutdownNow();}
     }
 }
 ''',encoding='utf8')
-    deps='Patterns Rework SunnyRanks LiveSections Azusa Calibration Roxy RoxyData Rating Options Mixed DanTrees'.split()
+    deps='Patterns Rework SunnyRanks LiveSections Azusa Calibration Roxy RoxyData Rating Options Mixed DanTrees RatingStore'.split()
     subprocess.run(['javac','--release','11','-encoding','UTF-8','-cp',str(gson),'-d',tmp,*w.glob('*.java'),*[src/(x+'.java') for x in deps]],check=True)
-    subprocess.run(['java','-ea','-cp',tmp+os.pathsep+str(gson),'app.keyscope.rhythm.CacheTest'],check=True,timeout=15)
+    subprocess.run(['java','-ea','-cp',tmp+os.pathsep+str(gson),'app.keyscope.rhythm.CacheTest',tmp],check=True,timeout=15)

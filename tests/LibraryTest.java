@@ -9,9 +9,14 @@ import java.util.function.BooleanSupplier;
 class Analyser {
     static final java.util.concurrent.CountDownLatch started=new java.util.concurrent.CountDownLatch(1);
     static final java.util.concurrent.CountDownLatch release=new java.util.concurrent.CountDownLatch(1);
-    static Rating ready(String contentId,double speed,int algorithm,boolean window,boolean composition,boolean patterns){return null;}
-    static Rating compute(Chart c,double speed,int algorithm,boolean patterns,boolean window,boolean composition){
+    static Rating summary(String contentId,double speed,int algorithm,boolean window,boolean detect){return null;}
+    static Rating saved(String hash,double speed,int algorithm,boolean window,boolean detect){return null;}
+    static int calls;
+    static volatile BooleanSupplier inFlight;
+    static Rating candidate(Chart c,double speed,int algorithm,boolean window,boolean detect,BooleanSupplier stop){
+        calls++;
         if(c.version.startsWith("slow/") && algorithm==1){
+            inFlight=stop;
             started.countDown();
             try {release.await();}catch(InterruptedException e){Thread.currentThread().interrupt();}
         }
@@ -23,7 +28,6 @@ class Panel {
     boolean savedSort,savedDesc,byModel,desc;
     void saveSort(boolean method,boolean reversed){savedSort=method;savedDesc=reversed;}
     int activeModel(){return model;}
-    boolean lnComposition(){return false;}
     void menuProgress(double speed,int done,int total){}
     boolean windowLn(){return false;}
     boolean detectVibro(){return true;}
@@ -106,7 +110,9 @@ public class LibraryTest {
             panel.model=3;
             lib.back();
             lib.selected("a/hard.osu");
-            await(()->panel.menu.size()==2 && panel.menu.stream().allMatch(d->d.algorithm==3));
+            await(()->panel.menu.size()==2);
+            if(Analyser.calls!=0 || panel.menu.stream().anyMatch(d->d.label().contains("计算中")))
+                throw new AssertionError("NPS must not run candidate estimates");
             if(panel.byModel || panel.desc) throw new AssertionError("first menu must use ascending NPS");
             lib.sortBy(false);
             if(!panel.menu.get(0).file.equals(b)) throw new AssertionError("NPS order");
@@ -204,10 +210,19 @@ public class LibraryTest {
             // Force a full candidate batch to stall. Picking a chart must still run
             // immediately, and a completed stale batch must not repaint the new menu.
             panel.model=1;
+            lib.setThreads(2);
+            lib.restoreSort(true,false);
             lib.selected("slow/0.osu");
             await(()->panel.chart!=null && panel.chart.version.equals("slow/0"));
             lib.back();
             await(()->Analyser.started.getCount()==0 && panel.menu.size()==20);
+            lib.scene(CardState.Scene.PLAY);
+            if(!Analyser.inFlight.getAsBoolean()) throw new AssertionError("play must cancel the active estimate");
+            lib.scene(CardState.Scene.SELECTION);
+            lib.selected("slow/0.osu");
+            await(()->panel.chart!=null && panel.chart.version.equals("slow/0"));
+            lib.back();
+            await(()->panel.menu.size()==20);
             lib.load(fastPick,true);
             await(()->panel.chart!=null && panel.chart.version.equals("slow/19"));
             panel.model=0;

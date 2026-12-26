@@ -132,9 +132,10 @@ final class LiveHud {
                     try {clockChart=store.currentChart(hash,()->run!=this);}
                     catch(Exception unavailable){if(chart==null) throw unavailable;clockChart=chart;}
                     if(run!=this) return;
-                    Rating rating=Analyser.compute(chart==null?clockChart:chart,rate,algorithm,false,window,p.lnComposition());
                     Chart source=chart==null?clockChart:chart;
-                    if(run!=this) return;
+                    // Only the full-map label is shown here. No display graph or pattern pass.
+                    Rating rating=Analyser.candidate(source,rate,algorithm,window,p.detectVibro(),()->run!=this);
+                    if(run!=this || rating==null) return;
                     LiveSections result;
                     try {result=Analyser.live(source,rate,p.liveFlags());}
                     catch(RuntimeException | LinkageError failed){

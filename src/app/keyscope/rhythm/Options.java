@@ -7,6 +7,17 @@ final class Options {
     static final int WINDOW_LN=64, DISABLE_LIVE_DAN=128, SLICE=256, DISABLE_REPLAY_DAN=512;
     static final int LN_COMPOSITION=1024, NO_VIBRO=2048, NO_SV=4096;
     static final int FIXED_WINDOW=8192, NO_LIVE_VIBRO=16384;
+    // 0 retains the previous default on upgrades. The ordered broadcast
+    // already transports flags between the settings and game processes.
+    private static final int THREAD_SHIFT=15, THREAD_MASK=7<<THREAD_SHIFT;
+    int threads(){
+        int n=(flags&THREAD_MASK)>>>THREAD_SHIFT;
+        return n>=1 && n<=4?n:Runtime.getRuntime().availableProcessors()>=4?2:1;
+    }
+    Options withThreads(int n) {
+        if(n<1 || n>4) throw new IllegalArgumentException();
+        return new Options(order(),(flags&~THREAD_MASK)|(n<<THREAD_SHIFT));
+    }
     int liveFlags(){return flags&(FIXED_WINDOW|NO_LIVE_VIBRO);}
     static final int DEFAULTS=ENABLED|COMPARE|GRAPH|PATTERNS|AUTHORS|WINDOW_LN;
     final int[] slots;

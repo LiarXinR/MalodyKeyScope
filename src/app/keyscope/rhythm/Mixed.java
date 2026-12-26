@@ -104,10 +104,12 @@ final class Mixed {
         this(c,rate,sunny,false);
     }
     Mixed(Chart c,double rate,double sunny,boolean forceCompanella) {
-        Rows rows=new Rows(c);
+        this(new Rows(c),rate,sunny,forceCompanella,c.keys,null);
+    }
+    Mixed(Rows rows,double rate,double sunny,boolean forceCompanella,int keys,float[] existing) {
         seconds=(rows.times[rows.size-1]-rows.times[0])/1000.;
-        float[] m=msd=ratings(rows,rate,c.keys);
-        if(c.keys!=4 || m==null || (sunny>=9 && !forceCompanella)) {comp=compRaw=Double.NaN;return;}
+        float[] m=msd=existing!=null?existing:ratings(rows,rate,keys);
+        if(keys!=4 || m==null || (sunny>=9 && !forceCompanella)) {comp=compRaw=Double.NaN;return;}
         float[] v=Arrays.copyOf(m,10);
         v[8]=rows.interlude(rate);v[9]=(float)sunny;
         compRaw=shiftedPrediction(v);

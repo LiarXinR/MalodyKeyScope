@@ -1,9 +1,20 @@
 package app.keyscope.rhythm;
 
 import java.util.*;
+import java.util.function.BooleanSupplier;
 
-/** All evaluation runs on the card worker. Never feed chart text to the JS compiler. */
+/** Worker-only estimates. Never feed chart text to the JS compiler. */
 final class Analyser {
+    private static volatile RatingStore disk;
+    static void storage(java.io.File dir){
+        if(dir!=null && disk==null) disk=new RatingStore(dir);
+    }
+    private static final ThreadLocal<BooleanSupplier> cancelled=new ThreadLocal<>();
+    // Also polled by the JS interrupt handler, including during long estimates.
+    private static boolean obsolete(){
+        BooleanSupplier test=cancelled.get();
+        return test!=null && test.getAsBoolean();
+    }
     private static native String run(String text,String model,double rate,String features,boolean patterns);
     private static final class Engine {
         static { System.loadLibrary("analysis"); }
@@ -26,11 +37,6 @@ final class Analyser {
         if(c.contentId==null) return transientResults.computeIfAbsent(c,k->new Cache());
         return results.computeIfAbsent(c.contentId,k->new Cache());
     }
-    private static final class Baseline {
-        final String json;
-        final float[] curve;
-        Baseline(String json,float[] curve){this.json=json;this.curve=curve;}
-    }
     // Never acquire a native calculation's lock on the UI thread.
     static Rating ready(String contentId,double rate,int id,boolean window,boolean composition,boolean patterns) {
         if(contentId==null) return null;
@@ -42,12 +48,13 @@ final class Analyser {
     }
     private static final class Cache {
         final Map<String,Rating> scores=Collections.synchronizedMap(lru(32));
-        final Map<String,Baseline> baselines=lru(6);
+        final Map<String,String> baselines=lru(6);
+        final Map<Double,float[]> profiles=lru(6);
         final Map<Double,Mixed> mixed=lru(6);
         final Map<String,LiveSections> live=lru(4);
         String patterns;
         boolean sv;
-        final Map<Double,float[]> multiKey=lru(6);
+        final Map<Double,float[]> msd=lru(6);
     }
     // Emit only validated numeric fields. Malody charts are already converted to milliseconds.
     static String chartText(Chart c,int shift) {
@@ -95,66 +102,145 @@ final class Analyser {
         return compute(c,rate,id,patterns,window,false);
     }
     static Rating compute(Chart c,double rate,int id,boolean patterns,boolean window,boolean composition) {
+        return evaluate(c,rate,id,patterns,window,composition,false,true);
+    }
+    // The menu never needs a graph, patterns or LN percentages. If detection
+    // is disabled a cheaper result must not leak into a later Vibro-enabled run.
+    static Rating candidate(Chart c,double rate,int id,boolean window,boolean detect,BooleanSupplier stop){
+        if(stop.getAsBoolean()) return null;
+        Rating hit=summary(c.contentId,rate,id,window,detect);
+        if(hit!=null) return hit;
+        cancelled.set(stop);
+        try {return evaluate(c,rate,id,false,window,false,true,detect);}
+        finally {cancelled.remove();}
+    }
+    static Rating summary(String hash,double rate,int id,boolean window,boolean detect){
+        Rating r=ready(hash,rate,id,window,false,false);
+        if(r==null && window) r=ready(hash,rate,id,true,true,false);
+        if(r==null && !detect && hash!=null){
+            Cache cache;
+            synchronized(Analyser.class){cache=results.get(hash);}
+            if(cache!=null) r=cache.scores.get(id+"/"+rate+"/"+window+"/false/noVibro");
+        }
+        return r;
+    }
+    static Rating saved(String hash,double rate,int id,boolean window,boolean detect){
+        if(disk==null || hash==null) return null;
+        String key=id+"/"+rate+"/"+window+"/false";
+        Rating r=disk.get(hash,key);
+        if(r==null && window) r=disk.get(hash,id+"/"+rate+"/true/true");
+        return r==null && !detect?disk.get(hash,key+"/noVibro"):r;
+    }
+    private static void save(Cache cache,Chart c,String key,Rating value){
+        cache.scores.put(key,value);
+        if(disk!=null && c.contentId!=null) disk.put(c.contentId,key,value);
+    }
+    private static Rating evaluate(Chart c,double rate,int id,boolean patterns,boolean window,boolean composition,
+                                   boolean menu,boolean detect) {
         String name=Rating.MODELS[id];
         Cache cache=bucket(c);
         String config=rate+"/"+window+"/"+composition;
-        String key=id+"/"+config;
+        String suffix=menu && !detect?"/noVibro":"";
+        String key=id+"/"+config+suffix;
         synchronized(cache){
+            if(obsolete()) return null;
             Rating old=cache.scores.get(key);
-            if(old!=null && (!patterns || !old.patterns.isEmpty())) return old;
+            if(old==null && disk!=null && c.contentId!=null){
+                old=disk.get(c.contentId,key);
+                if(old!=null){
+                    cache.scores.put(key,old);
+                    if(old.curve!=null) cache.profiles.put(rate,old.curve);
+                    if(!old.patterns.isEmpty()){cache.patterns=old.patterns;cache.sv=old.sv;}
+                }
+            }
+            if(old!=null && (menu || old.curve!=null) && (!patterns || !old.patterns.isEmpty())) return old;
             boolean wrongKeys=(id>=2 && id<=6 && c.keys!=4) || (id>=7 && c.keys!=7);
             String use=wrongKeys?"Sunny":name;
             long start=System.nanoTime();
             try {
                 Engine.ensureLoaded();
-                // Add pattern information without re-evaluating the estimator.
+                float[] curve=cache.profiles.get(rate);
+                // Defer graph smoothing until a card opens. Keep the actual
+                // estimator output intact, even if graph generation fails.
                 if(old!=null) {
-                    if(cache.patterns==null) {
+                    if(old.curve!=null) curve=old.curve;
+                    if(curve==null){
+                        String details=run(chartText(c,0),"#profile",rate,"{}",patterns && cache.patterns==null);
+                        if(details==null) return old;
+                        String[] fields=details.split("\t",-1);
+                        curve=parseCurve(fields[0]);cache.profiles.put(rate,curve);
+                        if(!fields[1].isEmpty()){cache.patterns=fields[1];cache.sv=fields[2].equals("1");}
+                    } else if(patterns && cache.patterns==null) {
                         String details=run(chartText(c,0),"#patterns",1,"{}",false);
                         if(details==null) return old;
                         String[] fields=details.split("\t",-1);
                         cache.patterns=fields[0];cache.sv=fields[1].equals("1");
                     }
-                    Rating enriched=new Rating(old.star,old.rank,old.model,cache.patterns);
-                    enriched.numeric=old.numeric;enriched.lnStar=old.lnStar;enriched.curve=old.curve;
+                    Rating enriched=new Rating(old.star,old.rank,old.model,cache.patterns==null?"":cache.patterns);
+                    enriched.numeric=old.numeric;enriched.lnStar=old.lnStar;enriched.curve=curve;
                     enriched.composition=old.composition;enriched.vibro=old.vibro;enriched.sv=cache.sv;
-                    cache.scores.put(key,enriched);
+                    save(cache,c,key,enriched);
                     return enriched;
                 }
-                Baseline prior=cache.baselines.get(config);
+                String prior=cache.baselines.get(config);
                 StringBuilder input=new StringBuilder("{\"cache\":true,\"windowLN\":").append(window);
-                if(prior!=null) input.append(",\"reuse\":").append(prior.json);
+                if(!menu && curve==null) prior=null;
+                if(prior!=null) input.append(",\"reuse\":").append(prior);
+                input.append(",\"menu\":").append(menu);
+                // Azusa uses the regular Daniel reference but a special HO
+                // Sunny reference. Only supply Daniel, without rounding.
+                if(id==2 && c.keys==4){
+                    Rating dan=cache.scores.get("4/"+config+suffix);
+                    if(dan!=null && dan.model.equals("Daniel") && Double.isFinite(dan.numeric))
+                        input.append(",\"daniel\":{\"star\":").append(dan.star)
+                             .append(",\"numericDifficulty\":").append(dan.numeric).append('}');
+                }
                 input.append(",\"composition\":").append(composition);
                 // Never concatenate untrusted chart metadata into the feature JSON.
                 if((c.title+"\n"+c.version).toLowerCase(Locale.ROOT).contains("vibro"))
                     input.append(",\"meta\":{\"Title\":\"vibro\"}");
-                if(c.keys==4) {
-                    Mixed m=cache.mixed.computeIfAbsent(rate,k->c.mixed(k));
-                    if(id==5 && !Double.isFinite(m.comp) && m.msd!=null) {
-                        m=new Mixed(c,rate,c.rework(rate),true);
-                        cache.mixed.put(rate,m);
+                if(c.keys>=4 && c.keys<=10) {
+                    boolean comp=c.keys==4 && (id==1 || id==5);
+                    // Use head times only, just as Mixed.Rows does. The last LN
+                    // tail must not push a short chart over the marathon threshold.
+                    double seconds=c.keys==4?(c.heads[c.heads.length-1]-(double)c.heads[0])/1000.:0;
+                    float[] values=cache.msd.get(rate);
+                    if(comp){
+                        Mixed m=cache.mixed.get(rate);
+                        if(m==null || (id==5 && !Double.isFinite(m.comp) && m.msd!=null)){
+                            m=new Mixed(new Mixed.Rows(c),rate,c.rework(rate),id==5,c.keys,values);
+                            cache.mixed.put(rate,m);
+                        }
+                        values=m.msd;seconds=m.seconds;
+                        if(Double.isFinite(m.compRaw)) input.append(",\"comp\":").append(m.compRaw);
+                        else if(id==5) use="Sunny";
+                    } else if(values==null && (detect || (c.keys==4 && seconds>300))){
+                        values=Mixed.ratings(new Mixed.Rows(c),rate,c.keys);
                     }
-                    if(m.msd!=null) input.append(",\"msd\":").append(Arrays.toString(m.msd))
-                            .append(",\"seconds\":").append(m.seconds);
-                    if(Double.isFinite(m.compRaw)) input.append(",\"comp\":").append(m.compRaw);
-                    else if(id==5) use="Sunny";
+                    if(values!=null){
+                        cache.msd.put(rate,values);
+                        input.append(",\"msd\":").append(Arrays.toString(values));
+                        if(c.keys==4) input.append(",\"seconds\":").append(seconds);
+                    }
                 }
-                else if(c.keys>=5 && c.keys<=10) {
-                    float[] values=cache.multiKey.computeIfAbsent(rate,k->Mixed.ratings(new Mixed.Rows(c),k,c.keys));
-                    if(values!=null) input.append(",\"msd\":").append(Arrays.toString(values));
-                }
+                if(obsolete()) return null;
                 String output=run(chartText(c,0),use,rate,input.append('}').toString(),patterns && cache.patterns==null);
+                if(obsolete()) return null;
                 if(output==null) throw new IllegalStateException();
                 String[] parts=output.split("\u001e",-1);
                 if(parts.length!=3) throw new IllegalStateException();
-                Rating value=decode(parts[0],name,id,cache,prior==null?null:prior.curve);
-                if(prior==null && !parts[1].isEmpty()) cache.baselines.put(config,new Baseline(parts[1],value.curve));
+                Rating value=decode(parts[0],name,id,cache,curve);
+                if(value.curve!=null) cache.profiles.put(rate,value.curve);
+                if(prior==null && !parts[1].isEmpty()) cache.baselines.put(config,parts[1]);
                 if(id!=0) {
-                    String sunny="0/"+config;
-                    if(!cache.scores.containsKey(sunny))
-                        cache.scores.put(sunny,decode(parts[2].isEmpty()?parts[0]:parts[2],"Sunny",0,cache,value.curve));
+                    String sunny="0/"+config+suffix;
+                    if(!cache.scores.containsKey(sunny)){
+                        Rating priorSunny=disk!=null?disk.get(c.contentId,sunny):null;
+                        if(priorSunny!=null) cache.scores.put(sunny,priorSunny);
+                        else save(cache,c,sunny,decode(parts[2].isEmpty()?parts[0]:parts[2],"Sunny",0,cache,value.curve));
+                    }
                 }
-                cache.scores.put(key,value);
+                save(cache,c,key,value);
                 android.util.Log.i("InsightCard","MMA "+value.model+" "+(System.nanoTime()-start)/1000000+" ms");
                 return value;
             } catch(LinkageError | RuntimeException failure) {
@@ -179,10 +265,13 @@ final class Analyser {
         value.composition=result[7];
         value.vibro=result[8].equals("1");
         value.sv=cache.sv;
-        if(curve!=null){value.curve=curve;return value;}
-        String[] points=result[5].split(",");
-        value.curve=new float[points.length];
-        for(int i=0;i<points.length;i++) value.curve[i]=Float.parseFloat(points[i]);
+        value.curve=curve!=null?curve:result[5].isEmpty()?null:parseCurve(result[5]);
         return value;
+    }
+    private static float[] parseCurve(String text){
+        String[] points=text.split(",");
+        float[] values=new float[points.length];
+        for(int i=0;i<points.length;i++) values[i]=Float.parseFloat(points[i]);
+        return values;
     }
 }

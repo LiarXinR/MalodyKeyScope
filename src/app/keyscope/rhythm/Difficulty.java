@@ -10,7 +10,7 @@ final class Difficulty {
     String rank="";
     double numeric=Double.NaN;
     int algorithm=-1;
-    boolean fallback,window,detectVibro;
+    boolean fallback,window,detectVibro,waiting;
     final double density;
     double star=Double.NaN;
     String starSource="Sunny";
@@ -54,6 +54,7 @@ final class Difficulty {
         String stats=problem!=null?problem:keys+"K  ·  "+
                 (Double.isFinite(density)?String.format(Locale.ROOT,"%.2f NPS",density):"— NPS");
         String rating=Double.isFinite(star)?String.format(Locale.ROOT,"  ·  %s %.3f★",starSource,star):"";
-        return version+"\n"+stats+rating+(problem!=null?"":"  ·  "+(fallback?"回退 Sunny · ":"")+(rank.isEmpty()?"计算中…":rank));
+        if(problem!=null || (rank.isEmpty() && !waiting)) return version+"\n"+stats;
+        return version+"\n"+stats+rating+"  ·  "+(fallback?"回退 Sunny · ":"")+(rank.isEmpty()?"计算中…":rank);
     }
 }
