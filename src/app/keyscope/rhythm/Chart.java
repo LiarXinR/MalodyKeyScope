@@ -75,7 +75,6 @@ final class Chart {
     final TreeMap<Double,Double> tempo = new TreeMap<>();
     final TreeMap<Integer,Integer> rows = new TreeMap<>();
     final double[] coverage = new double[4];
-    final int[] histogram = new int[48];
     double low, high, dominant;
     int[] heads;
 
@@ -408,7 +407,6 @@ final class Chart {
         for(Map.Entry<Integer,Integer> row:rows.entrySet()) {
             int count=Integer.bitCount(row.getValue());
             int t=row.getKey()-first;
-            histogram[(int)(t*48L/(last-first+1))]+=count;
             for(int j=0;j<count;j++) heads[i++]=t;
         }
         rows.clear();

@@ -11,6 +11,7 @@ final class WindowPlacement {
     private final String key;
     private final float min,max;
     private float x,y,scale=1;
+    private float base=1;
     private int width,height;
     private final WindowContent content=new WindowContent();
     private final android.graphics.Rect visible=new android.graphics.Rect();
@@ -39,11 +40,19 @@ final class WindowPlacement {
         p.root.getLocationOnScreen(location);
         if(!visible.intersect(location[0],location[1],location[0]+rw,location[1]+rh))
             visible.set(location[0],location[1],location[0]+rw,location[1]+rh);
-        int gap=p.dp(5);
+        // Use the full host drawing area. Some immersive windows report the
+        // camera's safe inset even though the game is drawn behind it.
+        if(p.game && rw>rh) {
+            visible.left=location[0];visible.right=location[0]+rw;
+        }
+        int gap=p.dp(3);
         minX=visible.left-location[0]+gap;
         minY=visible.top-location[1]+gap;
         int availableW=Math.max(1,visible.width()-2*gap),availableH=Math.max(1,visible.height()-2*gap);
-        applied=Math.min(scale,availableW/(float)w);
+        // Scale the whole layout, including fonts. Persist the user's percentage
+        // separately so rotation and content fitting never rewrite it.
+        base=p.game?Math.max(.60f,Math.min(1f,Math.min(rw,rh)/(float)p.dp(570))):1f;
+        applied=Math.min(scale*base,availableW/(float)w);
         boolean card=window==p.card,complete=card && p.chart!=null;
         if(!card) applied=Math.min(applied,availableH/(float)h);
         int pixelsW,pixelsH;
@@ -51,9 +60,9 @@ final class WindowPlacement {
             content.apply(window,applied,true);
             pixelsW=Math.min(availableW,Math.max(1,Math.round(w*applied)));
             pixelsH=complete?content.naturalHeight(p,pixelsW):Math.round(h*applied);
-            if(!complete || pixelsH<=availableH || applied<=min || pass>=4) break;
+            if(!complete || pixelsH<=availableH || applied<=min*base || pass>=4) break;
             // Reflow at a smaller font and control size only if all rows cannot fit.
-            applied=Math.max(min,applied*(availableH-1f)/pixelsH*.995f);
+            applied=Math.max(min*base,applied*(availableH-1f)/pixelsH*.995f);
         }
         pixelsH=Math.min(availableH,Math.max(1,pixelsH));
         rangeX=availableW-pixelsW;rangeY=availableH-pixelsH;
@@ -83,7 +92,7 @@ final class WindowPlacement {
                 float dx=e.getRawX()-downX,dy=e.getRawY()-downY;
                 switch(e.getActionMasked()){
                     case MotionEvent.ACTION_DOWN:
-                        downX=e.getRawX();downY=e.getRawY();initial=applied;
+                        downX=e.getRawX();downY=e.getRawY();initial=applied/base;
                         left=window.getLeft();top=window.getTop();moved=false;
                         break;
                     case MotionEvent.ACTION_MOVE:
@@ -91,10 +100,10 @@ final class WindowPlacement {
                         if(!moved) break;
                         if(resize){
                             // Project onto the diagonal, never switch axes mid-drag.
-                            float delta=(dx+dy)/(float)(width+p.dp(100));
+                            float delta=(dx+dy)/((width+p.dp(100))*base);
                             scale=Math.max(min,Math.min(max,initial+delta));
                             place(width,height,left,top);
-                            if(v instanceof TextView) ((TextView)v).setText(Math.round(applied*100)+"%");
+                            if(v instanceof TextView) ((TextView)v).setText(Math.round(scale*100)+"%");
                         } else {
                             position(Math.max(0,left+dx),Math.max(0,top+dy));
                         }

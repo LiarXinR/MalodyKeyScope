@@ -24,8 +24,9 @@ final class Panel {
     private final WindowPlacement cardPlacement;
     private CardState.Scene activeScene=CardState.Scene.OTHER;
     boolean showHud(int scene){
-        return (scene==2 || scene==6) && options.hud(scene==6);
+        return (scene==2 || scene==6) && options.hud(scene==6,state.multiplayer());
     }
+    boolean roomCard(){return options.roomCard();}
     final TextView sourceStatus;
     AlertDialog picker;
     final FrameLayout root;
@@ -132,7 +133,7 @@ final class Panel {
             // difficulty, or dismissing a game dialog must not hide either.
             @Override public boolean dispatchTouchEvent(MotionEvent e) {
                 if(!game || state.visible()!=CardState.ViewMode.HIDDEN) return super.dispatchTouchEvent(e);
-                if(state.playing()) return super.dispatchTouchEvent(e);
+                if(state.playing() || state.masked()) return super.dispatchTouchEvent(e);
                 if(e.getActionMasked()!=MotionEvent.ACTION_DOWN) return false;
                 if(e.getX()<dp(58) && e.getY()<dp(78)) {
                     long now=SystemClock.uptimeMillis();
@@ -268,7 +269,21 @@ final class Panel {
         if(closed) return;
         int token=++configToken;
         SettingsReceiver.request(this,token);
-        root.postDelayed(()->{if(!running && token==configToken) configFallback(token);},1500);
+        // A cold or frozen companion process may not answer the first request.
+        // Keep the window hidden until settings arrive or both retries time out.
+        for(int delay:new int[]{1200,3200}) root.postDelayed(()->{
+            if(!closed && token==configToken) SettingsReceiver.request(this,token);
+        },delay);
+        root.postDelayed(()->configFallback(token),5500);
+    }
+    void receivedSettings(int token,android.os.Bundle data){
+        if(closed || token!=configToken) return;
+        history.connect(data);
+        restoreLayout(data);
+        restoreSort(data);
+        // Invalidate late results and pending retries for this resume.
+        configToken++;
+        configure(configToken,new Options(data.getString("order"),data.getInt("flags",Options.DEFAULTS)));
     }
     void configFallback(int token) {
         if(closed || token!=configToken || running) return;
@@ -297,6 +312,9 @@ final class Panel {
             running=true;
             live.resume();
             library.resume();
+        } else if(activeScene==CardState.Scene.ROOM && state.masked()==options.roomCard()){
+            onScene(activeScene);
+            live.recheck();
         } else if(state.playing()) updateHud();
         else if(chart!=null && summaryItem==null) show(chart,label);
     }
@@ -357,19 +375,23 @@ final class Panel {
     }
     private void updateHud(){
         boolean replay=activeScene==CardState.Scene.REPLAY;
-        if((activeScene==CardState.Scene.PLAY || replay) && options.hud(replay))
+        if((activeScene==CardState.Scene.PLAY || replay) && options.hud(replay,state.multiplayer()))
             hud.start(lastWhole,model,windowLn(),replay);
         else hud.stop();
     }
     void onScene(CardState.Scene scene) {
         if(closed) return;
-        library.scene(scene);
+        boolean wasMasked=state.masked();
+        state.source(scene,options.roomCard());
+        library.scene(state.masked()?CardState.Scene.HOME:scene);
+        if(state.masked() && picker!=null) picker.dismiss();
         history.scene(scene);
         activeScene=scene;
         updateHud();
         if(scene==CardState.Scene.OTHER) return;
         // Song also hosts the main menu jukebox. Wait for visible details.
         applyScene(scene==CardState.Scene.SELECTION?CardState.Scene.HOME:scene);
+        if(wasMasked!=state.masked()) renderMode();
     }
     void detailClosed() {applyScene(CardState.Scene.HOME);}
     void detailShown() {applyScene(CardState.Scene.SELECTION);}
@@ -389,7 +411,7 @@ final class Panel {
     }
     void status(String s) { info.setText(s); }
     private SeekBar resultSlider;
-    private Switch resultTails;
+    private CompoundButton resultTails;
     private boolean syncing;
     private Runnable updateJudge;
     void syncJudge(int od,boolean tail){
@@ -408,12 +430,16 @@ final class Panel {
         if(options.has(Options.PATTERNS)) body.addView(patternBox);
         LinearLayout controls=stack(true);
         TextView target=text("",14,CYAN,true);
+        target.setGravity(Gravity.CENTER_VERTICAL);
+        target.setHorizontallyScrolling(false);
+        target.setAutoSizeTextTypeUniformWithConfiguration(dp(9),dp(14),1,android.util.TypedValue.COMPLEX_UNIT_PX);
         controls.addView(target,new LinearLayout.LayoutParams(0,dp(36),1));
-        Switch tail=new Switch(a);Appearance.tint(tail);
+        CompoundButton tail=new CardControls.Toggle(this);
         tail.setText("长条尾判");tail.setTextSize(13);tail.setTextColor(WHITE);tail.setChecked(tails);
         controls.addView(tail,new LinearLayout.LayoutParams(WRAP_CONTENT,dp(36)));
         body.addView(controls);
-        SeekBar slider=new SeekBar(a);Appearance.tint(slider);slider.setMax(100);slider.setProgress(od);
+        SeekBar slider=new CardControls.Slider(this);slider.setMax(100);slider.setProgress(od);
+        slider.setContentDescription("目标 OD，0 至 10");
         body.addView(slider,new LinearLayout.LayoutParams(MATCH_PARENT,dp(38)));
         TextView score=text("",18,Appearance.GOLD,true),counts=text("",12,WHITE,false);
         counts.setSingleLine(false);counts.setLines(2);
@@ -524,7 +550,7 @@ final class Panel {
         }
         java.util.function.BiConsumer<Rating,float[]> paint=(result,profile)->{
             if(closed || token!=ratingRequest) return;
-            if(game && whole==c && (!(patterns||sv) || !result.patterns.isEmpty()) && (settings.hud(false)||settings.hud(true))){
+            if(game && whole==c && (!(patterns||sv) || !result.patterns.isEmpty()) && (settings.hud(false,state.multiplayer())||settings.hud(true))){
                 // Let browsing settle. Never queue every chart from the candidate list.
                 root.postDelayed(()->{
                     if(closed || !running || token!=ratingRequest || state.playing()) return;
@@ -593,7 +619,11 @@ final class Panel {
                     comparison.setVisibility(View.VISIBLE);requestFit();
                 });
             } catch(RuntimeException e) {
-                a.runOnUiThread(()->{if(token==ratingRequest) score.setText(name+" · 计算失败");});
+                a.runOnUiThread(()->{
+                    if(token!=ratingRequest) return;
+                    score.setText(name+" · 计算失败");
+                    if(graph!=null && (curveSpeed!=speed || wholeCurve==null)) graph.update(null);
+                });
             }
         });
     }
@@ -722,7 +752,8 @@ final class Panel {
             graph=new DifficultyGraph(this,full,caption,(l,r)->region(full,l,r),
                     section==null?0:from,section==null?0:to,speed);
             body.addView(graph,new LinearLayout.LayoutParams(MATCH_PARENT,dp(54)));
-            if(curveSpeed==speed) graph.update(wholeCurve);
+            if(curveSpeed==speed && wholeCurve!=null) graph.update(wholeCurve);
+            else if(c.notes<4 || c.keys>10) graph.update(null);
         }
         if(graph==null || section!=null) body.addView(text(totals,11,MUTED,false));
         if(options.has(Options.PATTERNS)) body.addView(patternBox);
@@ -742,7 +773,7 @@ final class Panel {
         LinearLayout header=stack(true);
         TextView current=text(fmt("%.2f×",speed()),15,CYAN,true);
         if(game) {
-            Switch follow=new Switch(a);Appearance.tint(follow);
+            CompoundButton follow=new CardControls.Toggle(this);
             follow.setText(!manualRate && gameHundredths==0?"跟随游戏 · 等待倍速":!manualRate && gameHundredths<0?"跟随 Turbo":"跟随游戏");
             follow.setTextColor(WHITE);follow.setTextSize(13);
             follow.setChecked(!manualRate);
@@ -758,7 +789,7 @@ final class Panel {
         body.addView(header);
         if(game && !manualRate) return;
         LinearLayout controls=stack(true);
-        SeekBar slider=new SeekBar(a);Appearance.tint(slider);
+        SeekBar slider=new CardControls.Slider(this);
         slider.setMax(150);slider.setProgress(rate-50);
         slider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
             boolean tracking;
@@ -784,12 +815,14 @@ final class Panel {
         String[] lines=report.split("\n");
         LinearLayout headline=stack(true);
         headline.addView(text(lines[0],12,CYAN,true),new LinearLayout.LayoutParams(0,WRAP_CONTENT,1));
-        if(lines.length>1) headline.addView(text("最多的键型记为 100%",10,MUTED,false));
+        boolean share=options.has(Options.PATTERN_SHARE);
+        if(lines.length>1) headline.addView(text(share?"所示键型合计 100%":"最多的键型记为 100%",10,MUTED,false));
         box.addView(headline);
+        int[] tenths=PatternShare.values(lines,share);
         for(int i=1;i<lines.length;i++) {
             int divider=lines[i].lastIndexOf('|');
             if(divider<0) continue;
-            float amount=Float.parseFloat(lines[i].substring(divider+1))/100f;
+            float amount=tenths[i-1]/1000f;
             LinearLayout row=stack(true);
             row.addView(text(lines[i].substring(0,divider),11,WHITE,false),new LinearLayout.LayoutParams(0,dp(20),1));
             View bar=new View(a);

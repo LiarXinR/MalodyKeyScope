@@ -66,6 +66,16 @@ public class CardStateTest {
         expect(state,HIDDEN,"manual hide persists");
         state.select(CARD);
         expect(state,CARD,"manual restore");
+        state.source(ROOM,false);state.scene(ROOM);
+        state.scene(SELECTION);state.select(CARD);
+        expect(state,HIDDEN,"disabled room hides badge and card");
+        state.source(OTHER,false);state.source(PLAY,false);state.scene(PLAY);
+        if(!state.multiplayer()) throw new AssertionError("lost room during loading");
+        state.source(RESULT,false);state.scene(RESULT);
+        expect(state,CARD,"independent result");
+        state.source(HOME,false);state.scene(HOME);
+        if(state.multiplayer()) throw new AssertionError("left room");
+        expect(state,BADGE,"home restored");
         System.out.println("PASS: "+checks+" visibility checks");
     }
 }

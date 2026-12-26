@@ -8,11 +8,11 @@ import static app.keyscope.rhythm.CardState.Scene;
  * not a gameplay event. Never retain or print the source line here. */
 final class SceneEvents {
     private static final Pattern METHOD=Pattern.compile(
-        "^\\s*(?:at\\s+)?Malody\\.(Play\\.ChartPlayer|Scene\\.Scene(?:Song|Inventory|Chart|Result|Play|Replay|Home))"+
+        "^\\s*(?:at\\s+)?Malody\\.(Play\\.ChartPlayer|Scene\\.Scene(?:Song|Inventory|Chart|Result|Play|Replay|Room|Lobby|Home))"+
         "[.:](Play|Start|OnEnable|Show)\\s*\\(");
     private static final Pattern TARGET=Pattern.compile(
         "\\b(?:ToScene|ChangeScene|SceneChanging)\\s*(?:target\\s*=|[:=(]|->)\\s*"+
-        "(Song|Inventory|Play|Replay|Result|Home)(?=$|[);,\\s])");
+        "(Song|Inventory|Play|Replay|Result|Room|Lobby|Home)(?=$|[);,\\s])");
 
     static Scene parse(String line) {
         Matcher m=METHOD.matcher(line);
@@ -33,7 +33,8 @@ final class SceneEvents {
             case "Replay": return Scene.REPLAY;
             case "Song": case "Inventory": return Scene.SELECTION;
             case "Result": return Scene.RESULT;
-            case "Home": return Scene.HOME;
+            case "Room": return Scene.ROOM;
+            case "Lobby": case "Home": return Scene.HOME;
             default: return Scene.OTHER;
         }
     }

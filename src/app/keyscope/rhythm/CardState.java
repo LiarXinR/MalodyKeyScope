@@ -8,12 +8,23 @@ final class CardState {
     private ViewMode preference = ViewMode.BADGE;
     private boolean playing;
     private boolean inDetail;
+    private volatile boolean multiplayer;
+    private boolean roomMasked;
 
-    ViewMode visible() { return playing ? ViewMode.HIDDEN : preference; }
+    // Only actual scene changes identify the source of a play. Room details
+    // also emit synthetic HOME and SELECTION events for card expansion.
+    void source(Scene scene,boolean showRoom){
+        if(scene==Scene.ROOM) multiplayer=true;
+        if(scene==Scene.SELECTION || scene==Scene.HOME || scene==Scene.REPLAY) multiplayer=false;
+        if(scene!=Scene.OTHER) roomMasked=scene==Scene.ROOM && !showRoom;
+    }
+    boolean multiplayer(){return multiplayer;}
+    boolean masked(){return roomMasked;}
+    ViewMode visible() { return playing || roomMasked ? ViewMode.HIDDEN : preference; }
     boolean playing() { return playing; }
 
     void select(ViewMode choice) {
-        if (playing) return;
+        if (playing || roomMasked) return;
         preference = choice;
     }
 

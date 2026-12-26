@@ -55,11 +55,15 @@ public final class Preview extends Activity {
         getWindow().getDecorView().setBackgroundColor(Appearance.CANVAS);
         if(!getIntent().getBooleanExtra("preview",false)) {
             HistoryLink.init(this);
-            dashboard=new Dashboard(this,worker);
+            dashboard=new Dashboard(this,worker,saved==null?-1:saved.getInt("tab",-1));
             return;
         }
         panel=new Panel(this,false);
         sample();
+    }
+    @Override protected void onSaveInstanceState(Bundle state){
+        super.onSaveInstanceState(state);
+        if(dashboard!=null) state.putInt("tab",dashboard.currentTab());
     }
     @Override public Object onRetainNonConfigurationInstance(){
         return dashboard==null?null:dashboard.retained();

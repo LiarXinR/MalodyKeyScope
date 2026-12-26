@@ -79,7 +79,17 @@ for(const [k,n] of ref.typePercentageData) if(k!=='All')
 assert.equal(detail[9],"1");assert.equal(result(plain,{})[9],"0");
 assert.equal(result(plain,{composition:true})[7],"");
 assert.equal(result(plain,{meta:{Version:"VIBRO"}})[8],"1");
+for(const Version of ["No Vibro","[NO-VIBRO]","no_vIBro","NoVibro","Non Vibro","Without vibro","无Vibro"]) {
+    assert.equal(result(plain,{meta:{Title:"Vibro",Version}})[8],"0",Version);
+    assert.equal(result(plain,{meta:{Title:Version}})[8],"0",Version);
+}
+assert.equal(result(plain,{meta:{Title:"No Vibro",Version:"Vibro"}})[8],"1");
+for(const Version of ["SV","No SV","NoSV"]) {
+    assert.equal(result(plain,{meta:{Version}})[9],"0");
+    assert.equal(result(lnChart,{meta:{Version}})[9],"1");
+}
 const fast=chart(4,[[900,36,'rc']]);
+assert.equal(result(fast,{meta:{Version:"No Vibro"},msd:[20,0,0,0,0,19]})[8],"1");
 assert.equal(result(fast,{msd:[20,0,0,0,0,19]})[8],"1");
 assert.equal(result(fast,{msd:[20,0,0,0,0,18.99]})[8],"0");
 assert.equal(result(plain,{msd:[20,0,0,0,0,19]})[8],"0");

@@ -15,6 +15,7 @@ final class DifficultyGraph extends View {
     private final Paint ink=new Paint(Paint.ANTI_ALIAS_FLAG);
     private final double rate;
     private float[] curve;
+    private boolean finished;
     private int from,to;
     private float x0,x1,previousX;
     private long lastTap=-1000;
@@ -23,17 +24,27 @@ final class DifficultyGraph extends View {
         super(panel.a);this.panel=panel;full=chart;this.caption=caption;this.select=select;
         this.rate=rate;from=left;to=right;armed=left<right;
         setBackground(panel.round(Appearance.INSET,8));setClickable(true);
-        setContentDescription("全谱难度曲线，双击后左右拖动选段，再次双击返回全谱");
         title();
     }
-    void update(float[] points){curve=points;title();invalidate();}
+    void update(float[] points){
+        finished=true;
+        curve=points;
+        title();
+        invalidate();
+    }
     private String stamp(int t){
         long ms=Math.round((t-full.first)/rate);
         return fmt("%d:%04.1f",ms/60000,(ms%60000)/1000.);
     }
     private void title(){
-        String prefix=curve==null?"NPS 概览":"难度走势";
-        caption.setText(!armed?prefix+" · 双击选段":from>=to?"拖动选段 · 双击退出":
+        if(curve==null){
+            String message=finished?"难度走势暂不可用":"正在计算难度走势…";
+            caption.setText(armed?message+" · 双击返回全谱":message);
+            setContentDescription(caption.getText());
+            return;
+        }
+        setContentDescription("全谱难度曲线，双击后左右拖动选段，再次双击返回全谱");
+        caption.setText(!armed?"难度走势 · 双击选段":from>=to?"拖动选段 · 双击退出":
             stamp(from)+"  –  "+stamp(to)+"    ·    双击返回全谱");
     }
     private int time(float x){
@@ -41,12 +52,13 @@ final class DifficultyGraph extends View {
     }
     private float x(int t){return (t-full.first)*getWidth()/(float)Math.max(1,full.last-full.first);}
     @Override protected void onDraw(Canvas canvas){
-        int n=curve==null?full.histogram.length:curve.length;
+        if(curve==null) return;
+        int n=curve.length;
         float max=.001f;
-        for(int i=0;i<n;i++) max=Math.max(max,curve==null?full.histogram[i]:curve[i]);
+        for(float point:curve) max=Math.max(max,point);
         float step=(float)getWidth()/n,h=getHeight();
         for(int i=0;i<n;i++){
-            float f=(curve==null?full.histogram[i]:curve[i])/max;
+            float f=curve[i]/max;
             ink.setColor(f>.9f?Appearance.GOLD:CYAN);
             canvas.drawRect(i*step,h-4-Math.max(1,(h-9)*f),(i+.84f)*step,h-4,ink);
         }
@@ -58,6 +70,7 @@ final class DifficultyGraph extends View {
         ink.setColor(Appearance.GOLD);canvas.drawRect(l,0,l+panel.dp(2),h,ink);canvas.drawRect(r-panel.dp(2),0,r,h,ink);
     }
     @Override public boolean onTouchEvent(MotionEvent e){
+        if(curve==null && !armed && !doubleTap) return false;
         float pos=Math.max(0,Math.min(getWidth(),e.getX()));
         switch(e.getActionMasked()){
             case MotionEvent.ACTION_DOWN:
@@ -68,7 +81,7 @@ final class DifficultyGraph extends View {
                 if(armed || doubleTap) getParent().requestDisallowInterceptTouchEvent(true);
                 break;
             case MotionEvent.ACTION_MOVE:
-                if(armed && Math.abs(pos-x0)>panel.dp(4)) {
+                if(curve!=null && armed && Math.abs(pos-x0)>panel.dp(4)) {
                     x1=pos;dragging=true;invalidate();
                     caption.setText(stamp(time(Math.min(x0,x1)))+"  –  "+stamp(time(Math.max(x0,x1)))+"    ·    松手分析");
                 }

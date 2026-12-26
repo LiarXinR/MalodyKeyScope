@@ -50,7 +50,17 @@ function patternFields(text) {
     } catch { return ["键型未识别",0]; }
 }
 
-// Only numbers and the anonymous chart clock are supplied by the host.
+function taggedVibro(meta) {
+    if (!meta) return false;
+    // A named difficulty takes precedence over a song-wide designation.
+    const negative = /(?:\b(?:no|non|not|without)|[无無非])[\s_-]*vibro/i;
+    const level=meta.Version ?? meta.version ?? "";
+    if (negative.test(level)) return false;
+    if (detectVibroFromMetadata({Version:level})) return true;
+    const title=meta.Title ?? meta.title ?? "";
+    return !negative.test(title) && detectVibroFromMetadata({Title:title});
+}
+
 globalThis.insight = function(text, name, rate, featureJSON, includePatterns) {
     if (name === "#live") return live(text,rate,JSON.parse(featureJSON));
     if (name === "#patterns") return patternFields(text).join("\t");
@@ -125,7 +135,7 @@ globalThis.insight = function(text, name, rate, featureJSON, includePatterns) {
         // Match runAnalysisPipeline's normalized display. Mixed stays Sunny even
         // when a sub-estimator contributes its own internal difficulty scale.
         const star = name === "Daniel" || (name === "Proj7k" && used === "Proj7k") ? r.star : base.star;
-        const vibro=detectVibroFromMetadata(f.meta) || ((r.star??base.star)>5 &&
+        const vibro=taggedVibro(f.meta) || ((r.star??base.star)>5 &&
             detectVibro({Overall:f.msd?.[0],JackSpeed:f.msd?.[5]},0.95));
         const numeric = Number.isFinite(r.numericDifficulty)?r.numericDifficulty:rcLabelToNumeric(label.split("||")[0].trim());
         return [star,label.replace(/\s*\|\|\s*/g," / "),used,details,

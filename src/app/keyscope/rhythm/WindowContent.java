@@ -37,7 +37,7 @@ final class WindowContent {
                     ((ViewGroup.MarginLayoutParams)lp).setMargins(size(ml,scale),size(mt,scale),size(mr,scale),size(mb,scale));
                 v.requestLayout();
             }
-            if(!(v instanceof SeekBar)) v.setPadding(size(left,scale),size(top,scale),size(right,scale),size(bottom,scale));
+            v.setPadding(size(left,scale),size(top,scale),size(right,scale),size(bottom,scale));
             if(v instanceof TextView){
                 TextView t=(TextView)v;
                 if(min>0 && max>min) t.setAutoSizeTextTypeUniformWithConfiguration(

@@ -33,6 +33,9 @@ class CacheTest {
     }
     static Rating score(int hash){return Analyser.compute(file(hash),1,1,false,true);}
     public static void main(String[] a)throws Exception{
+        assert Analyser.vibroText("[NO_ViBrO]").trim().equals("no vibro");
+        assert Analyser.vibroText("Vibro\"\\\n").equals("vibro ");
+        assert Analyser.vibroText("Other").isEmpty();
         ExecutorService pool=Executors.newFixedThreadPool(4);
         try {
             Future<Rating> first=pool.submit(()->score(0));

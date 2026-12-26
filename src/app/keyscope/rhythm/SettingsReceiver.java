@@ -34,6 +34,7 @@ public final class SettingsReceiver extends BroadcastReceiver {
     }
     static void publish(Panel panel,Bundle data) {
         if(!panel.game) return;
+        if(panel.history.sendPreferences(data)) return;
         if(android.os.Build.VERSION.SDK_INT>=34){
             android.app.BroadcastOptions opts=android.app.BroadcastOptions.makeBasic()
                 .setShareIdentityEnabled(true).setDeferralPolicy(android.app.BroadcastOptions.DEFERRAL_POLICY_NONE);
@@ -42,18 +43,18 @@ public final class SettingsReceiver extends BroadcastReceiver {
             try {panel.a.sendBroadcast(i,null,opts.toBundle());return;}
             catch(RuntimeException ignored){}
         }
-        panel.history.sendPreferences(data);
     }
     static SharedPreferences prefs(Context c){return c.getSharedPreferences("display",Context.MODE_PRIVATE);}
     static Options read(Context c){
         SharedPreferences p=prefs(c);
         return new Options(p.getString("order",null),Options.migrate(
-                p.getInt("flags",Options.DEFAULTS),p.getBoolean("splitHud",false)));
+                p.getInt("flags",Options.DEFAULTS),p.getBoolean("splitHud",false),p.getBoolean("splitRoom",false)));
     }
     static void save(Context c,Options options){
         SharedPreferences.Editor edit=prefs(c).edit();
         if(read(c).slots[0]!=options.slots[0]) edit.putInt("candidateModel",options.slots[0]);
-        edit.putString("order",options.order()).putInt("flags",options.flags).putBoolean("splitHud",true).apply();
+        edit.putString("order",options.order()).putInt("flags",options.flags)
+            .putBoolean("splitHud",true).putBoolean("splitRoom",true).apply();
     }
     @Override public void onReceive(Context c,Intent i) {
         if((APP+".SAVE_DISPLAY").equals(i.getAction())){
@@ -82,19 +83,15 @@ public final class SettingsReceiver extends BroadcastReceiver {
         prefs(c).edit().putLong("request",System.currentTimeMillis()).apply();
     }
     static void request(Panel panel,int token) {
-        Intent i=new Intent(ACTION).setClassName(APP,APP+".SettingsReceiver");
+        Intent i=new Intent(ACTION).setClassName(APP,APP+".SettingsReceiver")
+            .addFlags(Intent.FLAG_RECEIVER_FOREGROUND);
         try {
             panel.a.sendOrderedBroadcast(i,null,new BroadcastReceiver() {
                 @Override public void onReceive(Context c,Intent unused) {
                     Bundle b=getResultExtras(false);
-                    if(getResultCode()==Activity.RESULT_OK && b!=null) {
-                        if(!panel.closed && token==panel.configToken) {
-                            panel.history.connect(b);panel.restoreLayout(b);panel.restoreSort(b);
-                        }
-                        panel.configure(token,new Options(b.getString("order"),b.getInt("flags",Options.DEFAULTS)));
-                    } else panel.configFallback(token);
+                    if(getResultCode()==Activity.RESULT_OK && b!=null) panel.receivedSettings(token,b);
                 }
             },null,Activity.RESULT_CANCELED,null,null);
-        } catch(RuntimeException e) {panel.configFallback(token);}
+        } catch(RuntimeException e) {android.util.Log.w("InsightCard","Display request unavailable");}
     }
 }

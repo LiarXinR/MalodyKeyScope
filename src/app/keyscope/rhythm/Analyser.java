@@ -6,6 +6,14 @@ import java.util.function.BooleanSupplier;
 /** Worker-only estimates. Never feed chart text to the JS compiler. */
 final class Analyser {
     private static volatile RatingStore disk;
+    // Pass only a restricted alphabet to the offline label check. Preserve
+    // the two fields separately so "No Vibro" can override a song title.
+    static String vibroText(String text){
+        if(text==null) return "";
+        String lower=text.toLowerCase(Locale.ROOT);
+        if(!lower.contains("vibro")) return "";
+        return lower.replaceAll("[^a-z0-9无無非]+"," ");
+    }
     static void storage(java.io.File dir){
         if(dir!=null && disk==null) disk=new RatingStore(dir);
     }
@@ -196,9 +204,10 @@ final class Analyser {
                              .append(",\"numericDifficulty\":").append(dan.numeric).append('}');
                 }
                 input.append(",\"composition\":").append(composition);
-                // Never concatenate untrusted chart metadata into the feature JSON.
-                if((c.title+"\n"+c.version).toLowerCase(Locale.ROOT).contains("vibro"))
-                    input.append(",\"meta\":{\"Title\":\"vibro\"}");
+                String title=vibroText(c.title),version=vibroText(c.version);
+                if(!title.isEmpty() || !version.isEmpty())
+                    input.append(",\"meta\":{\"Title\":\"").append(title)
+                         .append("\",\"Version\":\"").append(version).append("\"}");
                 if(c.keys>=4 && c.keys<=10) {
                     boolean comp=c.keys==4 && (id==1 || id==5);
                     // Use head times only, just as Mixed.Rows does. The last LN

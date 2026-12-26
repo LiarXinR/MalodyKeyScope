@@ -6,7 +6,7 @@ import java.util.zip.CRC32;
 
 /** App-private, disposable results only. Bump FORMAT when estimator semantics change. */
 final class RatingStore {
-    private static final int FORMAT=1, MAX_FILES=2048, MAX_SIZE=4096;
+    private static final int FORMAT=2, MAX_FILES=2048, MAX_SIZE=4096;
     private final File root;
     private int writes;
     RatingStore(File dir){root=new File(dir,"keyscope-ratings");}

@@ -10,6 +10,8 @@ final class Options {
     // 0 retains the previous default on upgrades. The ordered broadcast
     // already transports flags between the settings and game processes.
     private static final int THREAD_SHIFT=15, THREAD_MASK=7<<THREAD_SHIFT;
+    static final int NO_ROOM_CARD=1<<18, NO_ROOM_HUD=1<<19;
+    static final int PATTERN_SHARE=1<<20;
     int threads(){
         int n=(flags&THREAD_MASK)>>>THREAD_SHIFT;
         return n>=1 && n<=4?n:Runtime.getRuntime().availableProcessors()>=4?2:1;
@@ -38,8 +40,16 @@ final class Options {
     static int migrate(int flags,boolean split){
         return !split && (flags&DISABLE_LIVE_DAN)!=0?flags|DISABLE_REPLAY_DAN:flags;
     }
+    static int migrate(int flags,boolean split,boolean roomSplit){
+        flags=migrate(flags,split);
+        return !roomSplit && (flags&DISABLE_LIVE_DAN)!=0?flags|NO_ROOM_HUD:flags;
+    }
+    boolean roomCard(){return has(ENABLED) && !has(NO_ROOM_CARD);}
     boolean hud(boolean replay){
-        return has(ENABLED) && !has(replay?DISABLE_REPLAY_DAN:DISABLE_LIVE_DAN);
+        return hud(replay,false);
+    }
+    boolean hud(boolean replay,boolean room){
+        return has(ENABLED) && !has(replay?DISABLE_REPLAY_DAN:room?NO_ROOM_HUD:DISABLE_LIVE_DAN);
     }
     String order(){return ""+slots[0]+slots[1]+slots[2];}
     Options withSlot(int slot,int model) {

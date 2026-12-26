@@ -176,8 +176,14 @@ final class Replay {
             high=Math.max(high,time);
         }
         require(!recovering && guard==0 && !actions.isEmpty(),"按键记录缺失或暂停恢复不完整");
-        require(high>=c.last-190*rate,"回放未覆盖谱面结尾");
-        for(Rework.Note n:c.objects) heads[n.k]--;
+        // Malody may stop recording at the final missed or dropped LN head.
+        // A silent tail is safe only after all inputs have been released.
+        int lastHead=Integer.MIN_VALUE;
+        for(Rework.Note n:c.objects) {
+            heads[n.k]--;
+            lastHead=Math.max(lastHead,n.h);
+        }
+        require(high>=(held==0?lastHead:c.last)-190*rate,"回放未覆盖谱面结尾");
         for(int n:heads) require(n==0,"各列判定数与原谱不符，可能存在变换或记录不全");
     }
     boolean transformed(){return (mods&~(1|8|16|32|64|256|512|1024))!=0;}

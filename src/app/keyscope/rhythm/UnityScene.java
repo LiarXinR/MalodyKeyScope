@@ -145,7 +145,7 @@ final class UnityScene {
                                 }
                             }
                         }
-                        if(result!=1 && result!=5) nextSelection=0;
+                        if(result!=1 && (result!=5 || !panel.roomCard())) nextSelection=0;
                         else if(SystemClock.uptimeMillis()>=nextSelection) {
                             nextSelection=SystemClock.uptimeMillis()+(result==5?600:250);
                             try {

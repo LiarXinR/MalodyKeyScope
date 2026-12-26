@@ -39,7 +39,7 @@ ref=analyze_replay(p,raw,1.25)
 gson=next((Path.home()/'.gradle/caches/modules-2/files-2.1/com.google.code.gson/gson/2.10.1').glob('*/*.jar'))
 src=root/'src/app/keyscope/rhythm'
 (work/'Chart.java').write_text((src/'Chart.java').read_text(encoding='utf8').replace('android.util.JsonReader','com.google.gson.stream.JsonReader'),encoding='utf8')
-models='Patterns Rework SunnyRanks LiveSections Azusa Calibration Roxy RoxyData Rating Replay Rejudge Options Mixed DanTrees ReplayStore ChartMatcher Review ImportFile ReplayPages ReplayFrames'.split()
+models='Patterns PatternShare Rework SunnyRanks LiveSections Azusa Calibration Roxy RoxyData Rating Replay Rejudge Options Mixed DanTrees ReplayStore ChartMatcher Review ImportFile ReplayPages ReplayFrames'.split()
 subprocess.run(['javac','--release','11','-encoding','UTF-8','-cp',str(gson),'-d',str(work),str(work/'Chart.java'),*[src/(m+'.java') for m in models],root/'tests/ReplayCheck.java'],check=True)
 def run():
     return subprocess.run(['java','-cp',str(work)+os.pathsep+str(gson),'app.keyscope.rhythm.ReplayCheck',q,p],capture_output=True,text=True,encoding='utf8',errors='replace')

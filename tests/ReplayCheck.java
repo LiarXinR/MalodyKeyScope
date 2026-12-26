@@ -102,6 +102,17 @@ public class ReplayCheck {
             if(old.hud(true)!=old.hud(false)) throw new AssertionError("HUD migration");
         }
         if(new Options(null,0).hud(true) || new Options(null,0).hud(false)) throw new AssertionError("master disabled");
+        for(int mask=0;mask<16;mask++){
+            int flags=Options.DEFAULTS | ((mask&1)!=0?Options.NO_ROOM_CARD:0) |
+                ((mask&2)!=0?Options.NO_ROOM_HUD:0) | ((mask&4)!=0?Options.DISABLE_LIVE_DAN:0) |
+                ((mask&8)!=0?Options.DISABLE_REPLAY_DAN:0);
+            Options current=new Options(null,Options.migrate(flags,true,true)).withThreads(4);
+            if(current.roomCard()!=((mask&1)==0) || current.hud(false,true)!=((mask&2)==0)
+                || current.hud(false)!=((mask&4)==0) || current.hud(true,true)!=((mask&8)==0))
+                throw new AssertionError("room switches");
+        }
+        if(new Options(null,Options.migrate(Options.DEFAULTS|Options.DISABLE_LIVE_DAN,true,false)).hud(false,true))
+            throw new AssertionError("existing play switch");
         java.util.Set<Integer> seen=new java.util.HashSet<>();
         for(int id:Rating.PICKER) {
             Options saved=new Options(o.withSlot(0,id).order(),Options.DEFAULTS|Options.WINDOW_LN);
@@ -117,6 +128,15 @@ public class ReplayCheck {
         Replay r=new Replay(Files.readAllBytes(Paths.get(args[0])));
         try {r.match(new byte[0]);throw new AssertionError("mismatch");} catch(IOException expected){}
         Chart c=r.match(Files.readAllBytes(Paths.get(args[1])));
+        int before=c.last;
+        c.last+=5000;
+        r.decode(c); // All heads and releases present, no late frame for a silent tail.
+        c.last=before;
+        int[] shares=PatternShare.values(new String[]{"RC","A|100","B|100","C|100"},true);
+        if(!java.util.Arrays.equals(shares,new int[]{334,333,333}))
+            throw new AssertionError("pattern shares must sum to 100.0%");
+        if(PatternShare.values(new String[]{"LN","A|100","B|50"},false)[1]!=500)
+            throw new AssertionError("relative pattern bars");
         Chart part=c.section(1100,4050);
         LiveSections.Clock clock=new LiveSections.Clock();
         int unknown=LiveSections.NO_TIME;

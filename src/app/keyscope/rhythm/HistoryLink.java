@@ -36,10 +36,10 @@ final class HistoryLink {
         try {target.send(Message.obtain(null,PREFS,od,tails?1:0));}
         catch(RemoteException ignored){}
     }
-    void sendPreferences(Bundle data){
-        if(appEndpoint==null) return;
+    boolean sendPreferences(Bundle data){
+        if(appEndpoint==null) return false;
         Message m=Message.obtain(null,PREFS);m.setData(data);
-        try {appEndpoint.send(m);} catch(RemoteException ignored){}
+        try {appEndpoint.send(m);return true;} catch(RemoteException ignored){return false;}
     }
     int targetOd(){return od;}
     boolean useTails(){return tails;}

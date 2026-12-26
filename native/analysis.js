@@ -15858,6 +15858,15 @@ ${metaData.Version ?? metaData.version ?? ""}`.toLowerCase();
       return ["\u952E\u578B\u672A\u8BC6\u522B", 0];
     }
   }
+  function taggedVibro(meta) {
+    if (!meta) return false;
+    const negative = /(?:\b(?:no|non|not|without)|[无無非])[\s_-]*vibro/i;
+    const level = meta.Version ?? meta.version ?? "";
+    if (negative.test(level)) return false;
+    if (detectVibroFromMetadata({ Version: level })) return true;
+    const title = meta.Title ?? meta.title ?? "";
+    return !negative.test(title) && detectVibroFromMetadata({ Title: title });
+  }
   globalThis.insight = function(text, name, rate, featureJSON, includePatterns) {
     if (name === "#live") return live(text, rate, JSON.parse(featureJSON));
     if (name === "#patterns") return patternFields(text).join("	");
@@ -15926,7 +15935,7 @@ ${metaData.Version ?? metaData.version ?? ""}`.toLowerCase();
       }
       if (f.windowLN && !lnStar && used2 !== "Proj7k") label = label.split("||")[0].trim();
       const star = name2 === "Daniel" || name2 === "Proj7k" && used2 === "Proj7k" ? r2.star : base.star;
-      const vibro = detectVibroFromMetadata(f.meta) || (r2.star ?? base.star) > 5 && detectVibro({ Overall: f.msd?.[0], JackSpeed: f.msd?.[5] }, 0.95);
+      const vibro = taggedVibro(f.meta) || (r2.star ?? base.star) > 5 && detectVibro({ Overall: f.msd?.[0], JackSpeed: f.msd?.[5] }, 0.95);
       const numeric = Number.isFinite(r2.numericDifficulty) ? r2.numericDifficulty : rcLabelToNumeric(label.split("||")[0].trim());
       return [
         star,
