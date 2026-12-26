@@ -55,13 +55,42 @@ final class Rejudge {
         final double[] sum=new double[4],absolute=new double[4];
         final boolean tails;
         final Rejudge result;
+        final int malody;
+        private static final String[] MALODY={"BEST","COOL","GOOD","","","MISS"};
+        String judgement(int i){return (malody>=0?MALODY:NAMES)[grade[i]];}
         Detail(Chart c,Replay r,int od,boolean tails) throws IOException {
-            this.tails=tails;
+            this(c,r,od,tails,-1);
+        }
+        Detail(Chart c,Replay r,int od,boolean tails,int mode) throws IOException {
+            malody=mode;
+            this.tails=mode<0 && tails;
             notes=new Rework.Note[c.notes];grade=new byte[c.notes];
             broken=new boolean[c.notes];invalidEnd=new boolean[c.notes];
             head=new double[c.notes];release=new double[c.notes];
             Arrays.fill(head,Double.NaN);Arrays.fill(release,Double.NaN);
-            result=new Rejudge(c,r,od,tails,this);
+            if(mode<0) {
+                result=new Rejudge(c,r,od,tails,this);
+                return;
+            }
+            result=null;
+            require(mode<10 && r.malody!=null && r.malody.offsets.length==c.notes,"没有对应的 Malody 逐键记录");
+            Integer[] order=new Integer[c.notes];
+            for(int i=0;i<c.notes;i++) order[i]=i;
+            Arrays.sort(order,Comparator.comparingInt(i->c.objects.get(i).h));
+            for(int i=0;i<c.notes;i++) {
+                int pos=order[i],offset=r.malody.offsets[pos];
+                Rework.Note n=c.objects.get(pos);
+                int k=n.k,h=c.malodyHead(pos);
+                notes[i]=h==n.h?n:new Rework.Note(k,h,n.t,n.hold);
+                int g=3;
+                if(offset!=Replay.MalodyAcc.NO_INPUT) {
+                    g=Replay.MalodyAcc.band(mode,Math.abs(offset*100.0/r.judgeSpeed));
+                    head[i]=offset/r.rate;
+                    sum[k]+=head[i];absolute[k]+=Math.abs(head[i]);matched[k]++;
+                }
+                grade[i]=(byte)(g==3?5:g);
+                if(g==3)missed[k]++;
+            }
         }
         int closest(int time) {
             int i=lower(time);

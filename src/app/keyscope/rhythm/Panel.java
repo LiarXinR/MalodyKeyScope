@@ -377,7 +377,7 @@ final class Panel {
     private void updateHud(){
         boolean replay=activeScene==CardState.Scene.REPLAY;
         if((activeScene==CardState.Scene.PLAY || replay) && options.hud(replay,state.multiplayer()))
-            hud.start(lastWhole,model,windowLn(),replay);
+            hud.start(lastWhole,replay);
         else hud.stop();
     }
     void onScene(CardState.Scene scene) {
@@ -430,12 +430,38 @@ final class Panel {
         summaryItem=item;chart=c;graph=null;section=null;wholeCurve=null;
         body.addView(text((historical?"成绩回放":"本局成绩")+"   /   "+c.keys+"K   ·   "+c.version,12,CYAN,true));
         rating(c,speed);
-        body.addView(text(fmt("BPM  %s    ·    LN %.1f%%    ·    %d 音符",bpm(c,speed),100.*c.holds/c.notes,c.notes),13,WHITE,true));
-        if(options.has(Options.PATTERNS)) body.addView(patternBox);
+        LinearLayout metrics=stack(true);
+        TextView basics=text(fmt("BPM %s  ·  LN %.1f%%  ·  %d 音符",bpm(c,speed),100.*c.holds/c.notes,c.notes),12,WHITE,true);
+        basics.setHorizontallyScrolling(false);
+        basics.setAutoSizeTextTypeUniformWithConfiguration(dp(8),dp(12),1,android.util.TypedValue.COMPLEX_UNIT_PX);
+        metrics.addView(basics,new LinearLayout.LayoutParams(0,dp(30),1));body.addView(metrics);
+        if(options.has(Options.PATTERNS)) {
+            LinearLayout patterns=patternBox;
+            patterns.setVisibility(View.GONE);body.addView(patterns);
+            metrics.addView(button("键型 ▾",v->{
+                boolean expand=patterns.getVisibility()==View.GONE;
+                patterns.setVisibility(expand?View.VISIBLE:View.GONE);
+                ((TextView)v).setText(expand?"键型 ▴":"键型 ▾");requestFit();
+            }),new LinearLayout.LayoutParams(WRAP_CONTENT,dp(29)));
+        }
         LinearLayout modes=stack(true);
         TextView malody=button("Malody ACC",null),osu=button("osu!mania",null);
         cell(modes,malody,34);cell(modes,osu,34);body.addView(modes);
-        AccTable table=new AccTable(a,item.r,"原成绩",true);
+        LinearLayout table=stack(false);
+        TextView accuracy=text("",17,Appearance.GOLD,true),bands=text("",12,WHITE,false);
+        for(TextView t:new TextView[]{accuracy,bands}){
+            t.setHorizontallyScrolling(false);
+            t.setAutoSizeTextTypeUniformWithConfiguration(dp(8),dp(t==accuracy?17:13),1,android.util.TypedValue.COMPLEX_UNIT_PX);
+        }
+        java.util.function.IntConsumer renderAcc=index->{
+            accuracy.setText(fmt("%s    ACC %.4f%%",Replay.judgeName(index),item.r.malody.percent(index)));
+            bands.setText(MalodySelector.counts(item.r,index));
+        };
+        MalodySelector selector=new MalodySelector(a,this,renderAcc);
+        selector.bind(item.r.originalJudge());renderAcc.accept(item.r.originalJudge());
+        table.addView(selector);
+        table.addView(accuracy,new LinearLayout.LayoutParams(MATCH_PARENT,dp(28)));
+        table.addView(bands,new LinearLayout.LayoutParams(MATCH_PARENT,dp(24)));
         body.addView(table,new LinearLayout.LayoutParams(MATCH_PARENT,WRAP_CONTENT));
         LinearLayout odPanel=stack(false);body.addView(odPanel);
         Runnable display=()->{

@@ -86,27 +86,43 @@ final class Replay {
     long scoreTime;
     int mods,score,combo,pauses;
     double rate,acc;
-    private int judgeSpeed=100;
+    int judgeSpeed=100;
     int level;
     boolean pro;
     MalodyAcc malody;
     static final class MalodyAcc {
-        // Ordinary A-E, followed by Pro A-E. Limits are exclusive, in real milliseconds.
+        // Ordinary A-E, followed by Pro A-E. Turbo scales the chart-time limits.
         static final int[][] WINDOWS={{65,105,150},{55,95,140},{45,85,130},{37,77,122},{29,69,114},
                 {56,96,130},{46,86,120},{36,76,110},{28,68,102},{20,60,94}};
         final int[] totals=new int[10];
-        int count;
-        static int weight(int index,double error) {
-            int[] w=WINDOWS[index];
-            return error<w[0]?100:error<w[1]?75:error<w[2]?40:0;
+        final int[][] counts=new int[10][4];
+        static final int NO_INPUT=Integer.MIN_VALUE;
+        final int[] offsets;
+        MalodyAcc(){this(0);}
+        MalodyAcc(int notes){offsets=new int[notes];}
+        void record(int position,int offset,int speed) {
+            offsets[position]=offset;
+            add(offset,offset==NO_INPUT,speed);
         }
+        int count;
+        static int band(int index,double error) {
+            int[] w=WINDOWS[index];
+            return error<w[0]?0:error<w[1]?1:error<w[2]?2:3;
+        }
+        static final int[] WEIGHTS={100,75,40,0};
+        static int weight(int index,double error){return WEIGHTS[band(index,error)];}
         void add(int offset,boolean noInput,int speed) {
             double error=noInput?Double.POSITIVE_INFINITY:Math.abs(offset*100.0/speed);
-            for(int i=0;i<totals.length;i++) totals[i]+=weight(i,error);
+            for(int i=0;i<totals.length;i++) {
+                int j=band(i,error);
+                totals[i]+=WEIGHTS[j];counts[i][j]++;
+            }
             count++;
         }
         double percent(int index){return count==0?100:totals[index]/(double)count;}
     }
+    int originalJudge(){return level>=0 && level<5?level+(pro?5:0):2;}
+    static String judgeName(int index){return (index>=5?"Pro ":"普通 ")+"ABCDE".charAt(index%5);}
     private final int[] heads=new int[4];
     final List<Action> actions=new ArrayList<>();
     Replay() {raw=null;}
@@ -173,17 +189,25 @@ final class Replay {
     // Only a neutral rewind with no scoring events is safe to discard.
     void decode(Chart c) throws IOException {
         actions.clear();pauses=0;malody=null;
-        int[][] times=new int[4][];
+        int[][] indices=new int[4][];
         Arrays.fill(heads,0);
         for(Rework.Note n:c.objects) heads[n.k]++;
-        for(int k=0;k<4;k++) times[k]=new int[heads[k]];
+        for(int k=0;k<4;k++) indices[k]=new int[heads[k]];
         Arrays.fill(heads,0);
         for(int i=0;i<c.objects.size();i++) {
             int k=c.objects.get(i).k;
-            times[k][heads[k]++]=c.malodyHead(i);
+            indices[k][heads[k]++]=i;
         }
-        for(int[] lane:times) Arrays.sort(lane);
-        MalodyAcc converted=new MalodyAcc();
+        // Keep the chart's original index so chords and interleaved lanes stay aligned.
+        for(int k=0;k<4;k++) {
+            int[] lane=indices[k];
+            for(int i=1;i<lane.length;i++) if(c.objects.get(lane[i]).h<c.objects.get(lane[i-1]).h) {
+                indices[k]=Arrays.stream(lane).boxed().sorted(Comparator.comparingInt(j->c.objects.get(j).h))
+                        .mapToInt(Integer::intValue).toArray();
+                break;
+            }
+        }
+        MalodyAcc converted=new MalodyAcc(c.notes);
         Arrays.fill(heads,0);
         int[] ends=new int[4];Arrays.fill(ends,Integer.MIN_VALUE);
         int held=0,guard=0,high=Integer.MIN_VALUE,prev=high,index=0,inputs=0;
@@ -238,9 +262,9 @@ final class Replay {
                         require(k>=0 && k<4 && (guarded&(1<<k))==0,"判定列号或暂停状态异常");
                         int grade=timing&31;
                         if(grade!=0) {
-                            require(heads[k]<times[k].length,"各列判定数与原谱不符，可能存在变换或记录不全");
-                            int target=times[k][heads[k]++];
-                            converted.add(time-target,grade==1 && interaction==0,judgeSpeed);
+                            require(heads[k]<indices[k].length,"各列判定数与原谱不符，可能存在变换或记录不全");
+                            int pos=indices[k][heads[k]++];
+                            converted.record(pos,grade==1 && interaction==0?MalodyAcc.NO_INPUT:time-c.malodyHead(pos),judgeSpeed);
                         }
                         if((timing&2048)!=0) ends[k]=time;
                     }

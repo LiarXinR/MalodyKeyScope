@@ -48,7 +48,7 @@ final class Review {
         }
     }
     private static long weight(ReplayStore.Analysis row) {
-        return 32768L+row.r.bytes()+40L*row.r.actions.size()+96L*row.c.notes;
+        return 32768L+row.r.bytes()+40L*row.r.actions.size()+100L*row.c.notes;
     }
     static boolean sameChart(ReplayStore.Analysis a, ReplayStore.Analysis b) {
         return a!=null && b!=null && a.r.md5!=null && a.r.md5.equalsIgnoreCase(b.r.md5) &&

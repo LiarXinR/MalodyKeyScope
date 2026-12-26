@@ -58,7 +58,7 @@ final class ReplayScreen extends ReplayPlayback {
         root.setBackgroundColor(Appearance.CANVAS);root.setPadding(dp(8),dp(4),dp(8),dp(4));
         LinearLayout header=row(root);
         button(header,"‹ 返回",v->dismiss());
-        TextView title=label(header,"  "+item.c.title+"    /    "+item.c.version,16,Color.WHITE,true);
+        TextView title=label(header,"  "+(notes.malody>=0?Replay.judgeName(notes.malody)+"  ·  ":"")+item.c.title+"    /    "+item.c.version,16,Color.WHITE,true);
         title.setTypeface(Typeface.DEFAULT_BOLD);
         difficulty=new ReplayDifficulty(a);
         difficulty.bind(difficultyTask);
@@ -122,7 +122,7 @@ final class ReplayScreen extends ReplayPlayback {
             (part<10?".00":part<100?".0":".")+part;
     }
     private static String result(Rejudge.Detail d,int i){
-        return Rejudge.NAMES[d.grade[i]]+(Double.isFinite(d.head[i])?fmt("  %+.1f ms",d.head[i]):"  未按")+
+        return d.judgement(i)+(Double.isFinite(d.head[i])?fmt("  %+.1f ms",d.head[i]):"  未按")+
             (d.tails && d.notes[i].hold?(d.invalidEnd[i]?"   松键未匹配":fmt("   松键 %+.1f ms",d.release[i])):"");
     }
     @Override void update(){

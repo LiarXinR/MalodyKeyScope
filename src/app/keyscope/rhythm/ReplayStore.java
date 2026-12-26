@@ -331,7 +331,7 @@ final class ReplayStore {
         for(Rework.Note n:c.objects){out.writeByte(n.k);out.writeInt(n.h);out.writeInt(n.hold?n.t:n.h);}
         Replay r=item.r;
         // Keep Malody's rounded MC clock even for manual imports and cached charts.
-        out.writeInt(0x4d414331);
+        out.writeInt(0x4d414332);
         for(int i=0;i<c.notes;i++) out.writeByte(c.malodyHead(i)-c.objects.get(i).h);
         if(r==null) return;
         out.writeUTF(r.identity());out.writeUTF(r.md5);out.writeLong(r.scoreTime);
@@ -340,7 +340,8 @@ final class ReplayStore {
         for(Replay.Action e:r.actions){out.writeInt(e.time);out.writeByte(e.lane);out.writeBoolean(e.down);}
         out.writeInt(r.level);out.writeBoolean(r.pro);
         require(r.malody!=null && r.malody.count==c.notes,"缺少 Malody 判定");
-        for(int total:r.malody.totals) out.writeInt(total);
+        out.writeInt(r.judgeSpeed);
+        for(int offset:r.malody.offsets) out.writeInt(offset);
     }
     static Analysis receive(DataInputStream in,Replay manual) throws IOException {
         String error=in.readUTF();
@@ -355,7 +356,7 @@ final class ReplayStore {
         require(count>0 && count<=60000,"无效谱面长度");
         for(int i=0;i<count;i++) c.note(in.readUnsignedByte(),in.readInt(),in.readInt());
         c.finish();
-        require(in.readInt()==0x4d414331,"回放联动已更新，请重启 Malody");
+        require(in.readInt()==0x4d414332,"回放联动已更新，请重启 Malody");
         for(int i=0;i<count;i++) {
             int shift=in.readByte();
             require(Math.abs(shift)<=1,"无效音符时间");
@@ -371,11 +372,13 @@ final class ReplayStore {
         require(len>0 && len<=400000 && r.rate>=.05 && r.rate<=10,"回放事件或倍率异常");
         for(int i=0;i<len;i++) r.actions.add(new Replay.Action(in.readInt(),in.readUnsignedByte(),in.readBoolean()));
         r.level=in.readInt();r.pro=in.readBoolean();
-        r.malody=new Replay.MalodyAcc();r.malody.count=count;
-        for(int i=0;i<10;i++) {
-            int total=in.readInt();
-            require(total>=0 && total<=100*count,"无效 Malody ACC");
-            r.malody.totals[i]=total;
+        r.judgeSpeed=in.readInt();
+        require(r.judgeSpeed>=5 && r.judgeSpeed<=1000,"无效判定倍率");
+        r.malody=new Replay.MalodyAcc(count);
+        for(int i=0;i<count;i++) {
+            int offset=in.readInt();
+            require(offset==Replay.MalodyAcc.NO_INPUT || Math.abs((long)offset)<172800000,"无效 Malody 判定");
+            r.malody.record(i,offset,r.judgeSpeed);
         }
         return new Analysis(r,c);
     }

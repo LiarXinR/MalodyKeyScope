@@ -146,7 +146,8 @@ final class Dashboard {
         od=value;tails=on;
         if(tab==1 && odSlider!=null && tailSwitch!=null){
             odSlider.setProgress(od);tailSwitch.setChecked(tails);
-            odValue.setText(fmt("目标 OD  %.1f   ·   %s",od/10.,Rejudge.window(od)));score();
+            odValue.setText(fmt("目标 OD  %.1f   ·   %s",od/10.,Rejudge.window(od)));
+            if(!malodyMode) score();
         }
     }
     private Switch setting(LinearLayout parent,String text,boolean checked){
@@ -345,8 +346,8 @@ final class Dashboard {
         boolean hud=tab==3;
         LinearLayout show=section(right,hud?"小窗预览":"卡片预览");
         sample=new LayoutSample(a,hud);
-        show.addView(sample,new LinearLayout.LayoutParams(MATCH_PARENT,dp(hud?184:wide?330:292)));
-        label(show,hud?"示例数据 · 轻点预览切换精简模式":"这里预览布局。想查看真实评级，请点「打开谱面预览」。",12,MUTED,false);
+        show.addView(sample,new LinearLayout.LayoutParams(MATCH_PARENT,dp(hud?140:wide?330:292)));
+        if(!hud) label(show,"这里预览布局。想查看真实评级，请点「打开谱面预览」。",12,MUTED,false);
         if(hud){
             LinearLayout when=section(left,"显示时机");
             defaultOnSwitch(when,"单人游玩时显示",Options.DISABLE_LIVE_DAN);
@@ -360,7 +361,7 @@ final class Dashboard {
             placement(section(right,"位置与大小"),true);
             LinearLayout guide=section(left,"如何看小窗");
             label(guide,"RC  单点      /      LN  长条",15,CYAN,true);
-            label(guide,"当前段由 LiveDan 计算，全谱参考沿用卡片上的算法。轻点小窗可收起或展开全谱参考。",13,MUTED,false);
+            label(guide,"小窗只显示当前段的难度。拖动窗口移动位置，拖动右上角调整大小。",13,MUTED,false);
             return;
         }
         LinearLayout box=section(left,"常用算法");
@@ -537,7 +538,11 @@ final class Dashboard {
     private AlertDialog comparisonDialog;
     private LinearLayout reviewPanel,statPanel,compareRow,changesRow;
     private LinearLayout accBox;
-    private Replay accCurrent,accReference;
+    private Replay accCurrent;
+    private MalodySelector judgeSelector;
+    private TextView lowGrade,timelineMode;
+    private boolean malodyMode;
+    private int selectedJudge=2;
     private Review.Changes changes;
     private TextView slot,focus,detailText,referenceText,stats,description,summaryA,summaryB,delta;
     private SeekBar scrub;
@@ -575,6 +580,8 @@ final class Dashboard {
         TextView malody=action(modes,"Malody ACC",true,null);
         TextView mania=action(modes,"osu!mania",false,null);
         accBox=layout(false);selector.addView(accBox);
+        judgeSelector=new MalodySelector(a,null,index->{selectedJudge=index;score();});
+        accBox.addView(judgeSelector);
         LinearLayout config=section("osu!mania 判定设置");
         label(config,"按 osu!mania stable 的 ScoreV1 规则换算，仅供参考。游戏里的原成绩会保留。",13,MUTED,false);
         TextView value=label(config,fmt("目标 OD  %.1f   ·   %s",od/10.,Rejudge.window(od)),15,CYAN,true);
@@ -592,21 +599,22 @@ final class Dashboard {
         config.addView(slider,new LinearLayout.LayoutParams(MATCH_PARENT,dp(44)));
         toggle(config,"长条尾判",0);
         label(config,"开启后同时判定按下和松开，关闭后只看按下时机。两局对比使用相同的 OD 和长条设置，调整后同步到结算卡片。",13,MUTED,false);
-        LinearLayout out=section("ScoreV1 换算成绩");
+        LinearLayout out=section("判定结果");
         java.util.function.Consumer<Boolean> display=useMalody->{
+            malodyMode=useMalody;
             Appearance.button(malody,useMalody);Appearance.button(mania,!useMalody);
             accBox.setVisibility(useMalody?View.VISIBLE:View.GONE);
             config.setVisibility(useMalody?View.GONE:View.VISIBLE);
-            out.setVisibility(useMalody?View.GONE:View.VISIBLE);
         };
-        malody.setOnClickListener(v->{prefs.edit().putBoolean("malodyAcc",true).apply();display.accept(true);});
-        mania.setOnClickListener(v->{prefs.edit().putBoolean("malodyAcc",false).apply();display.accept(false);});
+        malody.setOnClickListener(v->{if(!malodyMode){prefs.edit().putBoolean("malodyAcc",true).apply();display.accept(true);score();}});
+        mania.setOnClickListener(v->{if(malodyMode){prefs.edit().putBoolean("malodyAcc",false).apply();display.accept(false);score();}});
         display.accept(prefs.getBoolean("malodyAcc",true));
         summaryA=label(out,"",16,CYAN,true);
         summaryB=label(out,"",16,Appearance.GOLD,true);
         delta=label(out,"",14,WHITE,true);
         description=label(out,"",13,MUTED,false);
-        reviewPanel=section("回放时间轴 · osu!mania 判定");
+        reviewPanel=section("回放时间轴");
+        timelineMode=label(reviewPanel,"",14,CYAN,true);
         difficulty=new ReplayDifficulty(a);
         reviewPanel.addView(difficulty,new LinearLayout.LayoutParams(MATCH_PARENT,dp(30)));
         LinearLayout transport=row(reviewPanel);
@@ -652,7 +660,7 @@ final class Dashboard {
         LinearLayout step=row(reviewPanel);
         action(step,"上一键",false,v->focusNote(review.note-1));
         action(step,"下一键",false,v->focusNote(review.note+1));
-        action(step,"下个 ≤200",false,v->jump(2));
+        lowGrade=action(step,"下个 ≤200",false,v->jump(2));
         action(step,"下个 MISS",false,v->jump(5));
         changesRow=row(reviewPanel);
         action(changesRow,"下一处进步",false,v->jumpChange(true));
@@ -674,8 +682,7 @@ final class Dashboard {
         difficultySource=null;difficultyTask=null;
         if(tab!=1) return;
         summaryA.setText("等待载入成绩");summaryB.setVisibility(View.GONE);
-        accCurrent=accReference=null;
-        accBox.removeAllViews();label(accBox,"选择一条成绩，查看普通和 Pro 的 A–E 档 ACC。",14,MUTED,false);
+        accCurrent=null;
         delta.setVisibility(View.GONE);description.setText("");
         reviewPanel.setVisibility(View.GONE);statPanel.setVisibility(View.GONE);
         timeline.clear();
@@ -1028,15 +1035,12 @@ final class Dashboard {
         final ReplayStore.Analysis first=review.a,second=review.b;
         if(tab!=1 || first==null) return;
         slotsInfo();summaryA.setText("正在换算成绩…");summaryB.setVisibility(View.GONE);
-        if(accCurrent!=first.r || accReference!=(second==null?null:second.r)) {
-            accCurrent=first.r;accReference=second==null?null:second.r;
-            accBox.removeAllViews();
-            accBox.addView(new AccTable(a,accCurrent,"当前成绩",false));
-            if(accReference!=null) {
-                divider(accBox);
-                accBox.addView(new AccTable(a,accReference,"参照成绩",false));
-            }
+        if(accCurrent!=first.r) {
+            accCurrent=first.r;
+            selectedJudge=accCurrent.originalJudge();
         }
+        judgeSelector.bind(selectedJudge);
+        int mode=malodyMode?selectedJudge:-1;
         delta.setVisibility(View.GONE);description.setText("");
         left=right=null;
         reviewPanel.setVisibility(View.GONE);statPanel.setVisibility(View.GONE);
@@ -1044,12 +1048,13 @@ final class Dashboard {
         worker.execute(()->{
             if(token!=scoring) return;
             try {
-                Rejudge.Detail x=aCache.load(first,target,useTail);
+                Rejudge.Detail x=mode<0?aCache.load(first,target,useTail):new Rejudge.Detail(first.c,first.r,target,false,mode);
                 if(token!=scoring) return;
-                Rejudge.Detail y=bCache.load(second,target,useTail);
+                Rejudge.Detail y=mode<0?bCache.load(second,target,useTail):
+                        second==null?null:new Rejudge.Detail(second.c,second.r,target,false,mode);
                 a.runOnUiThread(()->{
                     if(token!=scoring || tab!=1 || a.isDestroyed()) return;
-                    render(x,y,target,useTail);
+                    render(x,y,target,x.tails);
                 });
             } catch(Exception e) {
                 a.runOnUiThread(()->{
@@ -1065,7 +1070,7 @@ final class Dashboard {
             name,j.score,j.accuracy,rate,n[0],n[1],n[2],n[3],n[4],n[5]);
     }
     private static String original(String name,Replay r) {
-        return fmt("%s  原成绩   %,d   ·   ACC %.4f%%   ·   %d 连击   ·   暂停恢复 %d 次",name,r.score,r.acc,r.combo,r.pauses)
+        return fmt("%s  原成绩 %s   %,d   ·   ACC %.4f%%   ·   %d 连击   ·   暂停恢复 %d 次",name,Replay.judgeName(r.originalJudge()),r.score,r.acc,r.combo,r.pauses)
             +(r.transformed()?"   ·   变换未核对":"");
     }
     private static String lanes(String name,Rejudge.Detail d) {
@@ -1098,14 +1103,22 @@ final class Dashboard {
         Replay r=review.a.r;
         changes=right==null?null:new Review.Changes(x.grade,right.grade);
         changesRow.setVisibility(changes==null?View.GONE:View.VISIBLE);
-        summaryA.setText(fmt("OD %.1f   ·   %s\n",target/10.,useTail?"按下和松开都判定":"只判定按下")+line("当前",x.result,r.rate));
+        int mode=x.malody;
+        String judge=mode<0?fmt("osu!mania  OD %.1f   ·   %s",target/10.,useTail?"按下和松开都判定":"只判定按下"):
+                "Malody  "+Replay.judgeName(mode);
+        lowGrade.setText(mode<0?"下个 ≤200":"下个 GOOD / MISS");
+        timelineMode.setText(judge);
+        summaryA.setText(judge+"\n"+(mode<0?line("当前",x.result,r.rate):malodyLine("当前",r,mode)));
         description.setText(original("当前",r));
         stats.setText(lanes("当前",x));
         if(y!=null) {
             Replay t=review.b.r;
             summaryB.setVisibility(View.VISIBLE);delta.setVisibility(View.VISIBLE);
-            summaryB.setText(line("参照",y.result,t.rate));
+            summaryB.setText(mode<0?line("参照",y.result,t.rate):malodyLine("参照",t,mode));
             if(changes==null) delta.setText("存在未确认的变换，仅并列展示。时间轴显示当前成绩。");
+            else if(mode>=0) delta.setText(fmt("当前相比参照    ACC %+.4f 个百分点    MISS %+d\n判定提升 %d 键，其中挽回 %d 个 MISS\n判定下降 %d 键，其中新增 %d 个 MISS",
+                    r.malody.percent(mode)-t.malody.percent(mode),r.malody.counts[mode][3]-t.malody.counts[mode][3],
+                    changes.better,changes.recovered,changes.worse,changes.lost));
             else delta.setText(fmt("当前相比参照    分数 %+,d    ACC %+.4f 个百分点    MISS %+d\n"+
                     "判定提升 %d 键，其中挽回 %d 个 MISS\n判定下降 %d 键，其中新增 %d 个 MISS",
                 x.result.score-y.result.score,x.result.accuracy-y.result.accuracy,x.result.counts[5]-y.result.counts[5],
@@ -1125,6 +1138,9 @@ final class Dashboard {
         scrub.setMax(Math.max(1,x.notes[x.notes.length-1].h-x.notes[0].h));
         focusNote(review.note);
     }
+    private static String malodyLine(String name,Replay r,int mode) {
+        return fmt("%s    ACC %.4f%%    ·    %.2f×\n",name,r.malody.percent(mode),r.rate)+MalodySelector.counts(r,mode);
+    }
     private static String time(int ms) {
         return (ms<0?"−":"")+fmt("%02d:%02d.%03d",Math.abs(ms)/60000,Math.abs(ms)/1000%60,Math.abs(ms)%1000);
     }
@@ -1137,7 +1153,7 @@ final class Dashboard {
     }
     private static String inspect(String name,Rejudge.Detail d,int i,double rate) {
         String reason=d.reason(i);
-        return name+"   "+Rejudge.NAMES[d.grade[i]]+"    按下 "+input(d.notes[i].h,d.head[i],rate)+
+        return name+"   "+d.judgement(i)+"    按下 "+input(d.notes[i].h,d.head[i],rate)+
             (d.tails && d.notes[i].hold?"\n松开 "+(d.invalidEnd[i]?"无有效松键":input(d.notes[i].t,d.release[i],rate)):"")+
             (reason.isEmpty()?"":"\n"+reason);
     }
@@ -1178,7 +1194,7 @@ final class Dashboard {
     private void jump(int minimum) {
         if(left==null) return;
         int index=left.next(review.note,minimum);
-        if(index<0) toast(minimum==5?"当前没有 MISS":"当前没有 200 及以下判定");
+        if(index<0) toast(minimum==5?"当前没有 MISS":left.malody>=0?"当前没有 GOOD 或 MISS":"当前没有 200 及以下判定");
         else focusNote(index);
     }
 }

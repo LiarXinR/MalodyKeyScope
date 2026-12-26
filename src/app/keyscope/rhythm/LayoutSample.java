@@ -10,7 +10,6 @@ final class LayoutSample extends View {
     private final boolean live;
     private final Paint pen=new Paint(Paint.ANTI_ALIAS_FLAG);
     private final int white=0xffedf0fa,muted=0xffaeb9ce,mint=0xff79e4cb,gold=0xffffcc89;
-    private boolean compact;
     private Options options;
     private final String[] types={"Stream","Tech","Speed","Jack"};
     private static final String[] DATA={"RC","Stream|100","Tech|83","Speed|45","Jack|16"};
@@ -18,8 +17,7 @@ final class LayoutSample extends View {
     LayoutSample(Context context,boolean live){
         super(context);this.live=live;
         setBackground(Appearance.shape(this,live?0xff0b0d16:0xff27263f,0,14));
-        setContentDescription(live?"游玩小窗示例，轻点切换精简模式":"选谱卡片布局示例");
-        if(live) setOnClickListener(v->{compact=!compact;invalidate();});
+        setContentDescription(live?"游玩小窗示例":"选谱卡片布局示例");
     }
     void update(Options o){
         options=o;
@@ -36,11 +34,11 @@ final class LayoutSample extends View {
     @Override protected void onDraw(Canvas canvas){
         if(options==null) return;
         float w=getWidth(),h=getHeight(),gap=Math.min(w,h)*.035f;
-        int height=live?(compact?88:116):198+(has(Options.AUTHORS)?17:0)+(has(Options.COMPARE)?17:0)
+        int height=live?85:198+(has(Options.AUTHORS)?17:0)+(has(Options.COMPARE)?17:0)
             +(has(Options.GRAPH)?70:0)+(has(Options.PATTERNS)?84:0)+(has(Options.DETAILS)?17:0)
             +(has(Options.LN_COMPOSITION)&&has(Options.WINDOW_LN)?17:0);
         float width=live?246:320;
-        float zoom=Math.min((w-2*gap)/width,(h-2*gap)/(live?116:height));
+        float zoom=Math.min((w-2*gap)/width,(h-2*gap)/height);
         canvas.save();
         canvas.translate((w-zoom*width)/2,(h-zoom*height)/2);
         canvas.scale(zoom,zoom);
@@ -49,7 +47,6 @@ final class LayoutSample extends View {
             text(canvas,"当前段    1.00×                              ↘",13,22,13,mint,true);
             text(canvas,"RC   7.82 ★    Alpha mid",13,49,17,gold,true);
             text(canvas,"LN   6.34 ★    LN 9 low",13,74,16,white,true);
-            if(!compact)text(canvas,"全谱 · "+Rating.MODELS[options.slots[0]]+"    Alpha low",13,102,13,muted,false);
         }else drawCard(canvas);
         canvas.restore();
     }

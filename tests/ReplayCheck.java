@@ -316,8 +316,18 @@ public class ReplayCheck {
             ReplayStore.write(new DataOutputStream(output),item);
             ReplayStore.Analysis loaded=ReplayStore.receive(new DataInputStream(new ByteArrayInputStream(output.toByteArray())),manual);
             if(loaded.r.malody.count!=c.notes || loaded.r.pro!=r.pro || loaded.r.level!=r.level ||
+               !java.util.Arrays.equals(loaded.r.malody.offsets,match.r.malody.offsets) ||
                !java.util.Arrays.equals(loaded.r.malody.totals,match.r.malody.totals))
                 throw new AssertionError("manual and linked Malody ACC results differ");
+            for(int index=0;index<10;index++) {
+                Rejudge.Detail d=new Rejudge.Detail(loaded.c,loaded.r,80,true,index);
+                int[] counts=new int[4];
+                for(int i=0;i<d.notes.length;i++)
+                    counts[java.util.Arrays.asList("BEST","COOL","GOOD","MISS").indexOf(d.judgement(i))]++;
+                if(!java.util.Arrays.equals(counts,match.r.malody.counts[index]) || d.tails ||
+                   (counts[3]>0 && !d.judgement(d.next(0,5)).equals("MISS")))
+                    throw new AssertionError("Malody timeline or jump");
+            }
             if(!loaded.c.snap(1000).equals("正拍") || !loaded.c.interval(1000,1125).equals("16分"))
                 throw new AssertionError("osu beat grid IPC");
             if(!loaded.r.identity().equals(r.identity()) || loaded.r.scoreTime!=1234 || !Review.aligned(match,loaded) ||

@@ -32,7 +32,7 @@ final class ReplayTimeline extends View {
     }
     void clear(){a=b=null;chart=null;intervals=null;lastTail=spacing=null;invalidate();}
     void bind(Chart chart,Rejudge.Detail a,Rejudge.Detail b,double rateA,double rateB) {
-        if(chart!=this.chart) {
+        if(chart!=this.chart || this.a==null || (this.a.malody<0)!=(a.malody<0)) {
             this.chart=chart;intervals=new String[a.notes.length];
             for(int i=1;i<a.notes.length;i++) if(a.notes[i].h!=a.notes[i-1].h)
                 intervals[i]=chart.interval(a.notes[i-1].h,a.notes[i].h);
@@ -178,9 +178,8 @@ final class ReplayTimeline extends View {
     private void side(Canvas canvas,Rejudge.Detail data,String name,float x,float y) {
         pen.setTextSize(11*d);pen.setColor(0xffaaaaaa);
         canvas.drawText(name,x,y-15*d,pen);
-        int g=data.grade[current];
         pen.setTextSize(17*d);pen.setFakeBoldText(true);pen.setColor(WHITE);
-        canvas.drawText(Rejudge.NAMES[g],x,y+5*d,pen);
+        canvas.drawText(data.judgement(current),x,y+5*d,pen);
         pen.setFakeBoldText(false);pen.setTextSize(12*d);pen.setColor(WHITE);
         canvas.drawText(data==a?errorA:errorB,x,y+22*d,pen);
     }
@@ -224,7 +223,7 @@ final class ReplayTimeline extends View {
             float x=mid,y=at;
             if(present) y+=10*d;
             pen.setTextAlign(Paint.Align.CENTER);pen.setTextSize(9*d);pen.setFakeBoldText(true);
-            String grade=Rejudge.NAMES[data.grade[i]];
+            String grade=data.judgement(i);
             float pad=pen.measureText(grade)*.5f+2*d;
             rect(canvas,x-pad,y-5.6f*d,x+pad,y+5.6f*d,0xf0191919);
             pen.setColor(data.grade[i]==5?0xffff8787:WHITE);
