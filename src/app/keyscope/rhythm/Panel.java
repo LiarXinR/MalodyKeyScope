@@ -430,20 +430,10 @@ final class Panel {
         summaryItem=item;chart=c;graph=null;section=null;wholeCurve=null;
         body.addView(text((historical?"成绩回放":"本局成绩")+"   /   "+c.keys+"K   ·   "+c.version,12,CYAN,true));
         rating(c,speed);
-        LinearLayout metrics=stack(true);
         TextView basics=text(fmt("BPM %s  ·  LN %.1f%%  ·  %d 音符",bpm(c,speed),100.*c.holds/c.notes,c.notes),12,WHITE,true);
         basics.setHorizontallyScrolling(false);
         basics.setAutoSizeTextTypeUniformWithConfiguration(dp(8),dp(12),1,android.util.TypedValue.COMPLEX_UNIT_PX);
-        metrics.addView(basics,new LinearLayout.LayoutParams(0,dp(30),1));body.addView(metrics);
-        if(options.has(Options.PATTERNS)) {
-            LinearLayout patterns=patternBox;
-            patterns.setVisibility(View.GONE);body.addView(patterns);
-            metrics.addView(button("键型 ▾",v->{
-                boolean expand=patterns.getVisibility()==View.GONE;
-                patterns.setVisibility(expand?View.VISIBLE:View.GONE);
-                ((TextView)v).setText(expand?"键型 ▴":"键型 ▾");requestFit();
-            }),new LinearLayout.LayoutParams(WRAP_CONTENT,dp(29)));
-        }
+        body.addView(basics,new LinearLayout.LayoutParams(MATCH_PARENT,dp(30)));
         LinearLayout modes=stack(true);
         TextView malody=button("Malody ACC",null),osu=button("osu!mania",null);
         cell(modes,malody,34);cell(modes,osu,34);body.addView(modes);
@@ -464,6 +454,7 @@ final class Panel {
         table.addView(bands,new LinearLayout.LayoutParams(MATCH_PARENT,dp(24)));
         body.addView(table,new LinearLayout.LayoutParams(MATCH_PARENT,WRAP_CONTENT));
         LinearLayout odPanel=stack(false);body.addView(odPanel);
+        if(options.has(Options.PATTERNS)) body.addView(patternBox);
         Runnable display=()->{
             Appearance.button(malody,malodyResult);Appearance.button(osu,!malodyResult);
             table.setVisibility(malodyResult?View.VISIBLE:View.GONE);

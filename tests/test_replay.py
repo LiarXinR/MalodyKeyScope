@@ -2,7 +2,7 @@
 from pathlib import Path
 import os,sys,struct,hashlib,subprocess
 root=Path(__file__).resolve().parents[1]
-sys.path.insert(0,str(next(root.parent.glob('MalodyV*v2.8.10'))))
+sys.path.insert(0,os.environ.get('KEYSCOPE_PC_REFERENCE') or str(next(root.parent.glob('MalodyV*v2.8.10'))))
 from malody_insight.od_result import analyze_replay
 def v(n):
     n&=(1<<64)-1
@@ -50,8 +50,65 @@ assert len(rows)==202
 for row,item in zip(rows,ref['results']+ref['results_no_tail']):
     score,acc,*counts=row.split()
     assert int(score)==item['score'] and abs(float(acc)-item['acc'])<1e-7 and list(map(int,counts))==list(item['judgements'].values()),(row,item)
+# A countdown may restart after touch positions, before any key or judgement.
+def row(i,t,*entries):
+    return field(9,field(1,t)+field(2,i)+b''.join(field(3,e) for e in entries))
+touch=field(21,b'')
+def countdown(*prefix):
+    start=row(0,101,touch,*prefix)+row(1,-1852,field(1,1),field(32,0),touch)+row(2,104,field(2,1))
+    q.write_bytes(raw.replace(b''.join(frames[:3]),start))
+    return subprocess.run(['java','-cp',str(work)+os.pathsep+str(gson),'app.keyscope.rhythm.ReplayCheck',q,p,'countdown'],capture_output=True)
+good=countdown()
+assert good.returncode==0,good.stderr
+for prefix in [(field(41,1),),(field(31,field(3,2)),)]:
+    bad=countdown(*prefix)
+    assert bad.returncode!=0 and b'java.io.IOException' in bad.stderr,bad.stderr
+# Compare every input, timing and release against the same play without a pause.
+def down(k):return field(1,k)
+def up(k):return field(2,k)
+def hit(k,timing=2):return field(31,field(1,k)+field(2,1)+field(3,timing))
+def pause_case(name,actual,expected=None,pauses=1):
+    def save(path,events):
+        data=b''.join(row(i,t,*cells) for i,(t,*cells) in enumerate(events))
+        path.write_bytes(raw.replace(b''.join(frames),data))
+    baseline=work/'continuous.mrv'
+    save(baseline,normal if expected is None else expected)
+    save(q,actual)
+    result=subprocess.run(['java','-cp',str(work)+os.pathsep+str(gson),'app.keyscope.rhythm.ReplayCheck',
+                           q,p,'pause',baseline,str(pauses)],capture_output=True)
+    if expected is None:
+        assert result.returncode!=0 and b'java.io.IOException' in result.stderr,(name,result.stderr)
+    else:
+        assert result.returncode==0,(name,result.stderr)
+# First LN is on lane 0 from 1000 to 1200 ms. Keep remaining chart events unchanged.
+rest=[]
+for i in range(1,60):
+    k=i%4
+    t=1000+500*i
+    rest.extend([(t,down(k),hit(k)),(t+(200 if i%3==0 else 25),up(k))])
+head=[(1000,down(0),hit(0)),(1060,touch)]
+tail=[(1080,hit(0,128)),(1200,up(0),hit(0,2048))]+rest
+normal=head+tail
+pause_case('touch in countdown',normal[:4]+[(1300,touch),(250,touch),(900,touch),(1300,touch)]+rest,normal)
+pause_case('preserve prelude keys',[(101,touch,down(1),up(1)),(-1852,down(1),touch),(104,up(1))]+normal,
+           [(101,down(1),up(1))]+normal)
+pause_case('keep held LN',head+[(200,touch),(1055,touch)]+tail,normal)
+pause_case('re-grip on boundary',head+[(200,up(0)),(1060,down(0))]+tail,normal)
+pause_case('carry chord independently',[(1000,down(0),hit(0),down(3)),(1060,touch),
+           (100,up(3),up(0)),(1060,down(0))]+tail,
+           [(1000,down(0),hit(0),down(3)),(1060,up(3))]+tail)
+pause_case('re-grip LN and ignore spare key',head+[(200,up(0),touch),(900,down(0),down(2)),(1061,up(2))]+tail,normal)
+pause_case('new press after countdown release',normal[:4]+[(1300,touch),(900,down(1)),
+           (1500,up(1),down(1),hit(1))]+rest[1:],normal)
+pause_case('second pause',head+[(200,touch),(1061,touch),(400,up(0)),(1000,down(0))]+tail,normal,2)
+pause_case('drop LN',head+[(200,up(0)),(900,touch),(1070,touch)]+rest,
+           head+[(1060,up(0))]+rest)
+pause_case('score in rewind',head+[(200,field(41,1))]+tail)
+pause_case('judgement in rewind',head+[(200,hit(0,128))]+tail)
+pause_case('unfinished rewind',normal+[(1000,touch)])
+pause_case('stray countdown key judged',head+[(300,down(2)),(1070,hit(2,128))]+tail)
 for invalid in (raw[:-1],b'\x80'*11,raw.replace(frames[7],b'')):
     q.write_bytes(invalid)
     assert run().returncode!=0
 q.write_bytes(raw)
-print('PASS: Malody A-E / Pro boundaries and transport, large local replay, 60/120/144 FPS pacing, history, 8-entry LRU, same-chart comparison, audio clock, per-note timing, .mrv matching and pause, 202 OD / tail results against PC, rejected malformed and missing records')
+print('PASS: Malody A-E / Pro boundaries and transport, large local replay, 60/120/144 FPS pacing, history, 8-entry LRU, same-chart comparison, audio clock, per-note timing, .mrv matching, pause touches and LN re-grips, 202 OD / tail results against PC, rejected malformed and missing records')

@@ -68,7 +68,37 @@ public class ReplayCheck {
         m.add(131,true,120);
         if(m.count!=4 || m.percent(2)!=62.5) throw new AssertionError("Turbo, boundary or automatic miss");
     }
+    private static void checkPause(String[] args) throws Exception {
+        byte[] chart=Files.readAllBytes(Paths.get(args[1]));
+        Replay expected=new Replay(Files.readAllBytes(Paths.get(args[3])));
+        Replay actual=new Replay(Files.readAllBytes(Paths.get(args[0])));
+        Chart c=expected.match(chart);
+        actual.match(chart);
+        if(actual.pauses!=Integer.parseInt(args[4]) || actual.actions.size()!=expected.actions.size()
+                || !java.util.Arrays.equals(actual.malody.offsets,expected.malody.offsets)
+                || !java.util.Arrays.equals(actual.malody.totals,expected.malody.totals))
+            throw new AssertionError("pause changed note count, inputs or Malody ACC");
+        for(int i=0;i<actual.actions.size();i++) {
+            Replay.Action a=actual.actions.get(i),b=expected.actions.get(i);
+            if(a.time!=b.time || a.lane!=b.lane || a.down!=b.down)
+                throw new AssertionError("input mismatch at "+i);
+        }
+        for(boolean tails:new boolean[]{true,false}) {
+            Rejudge.Detail a=new Rejudge.Detail(c,actual,90,tails),b=new Rejudge.Detail(c,expected,90,tails);
+            if(a.result.score!=b.result.score || !java.util.Arrays.equals(a.grade,b.grade)
+                    || !java.util.Arrays.equals(a.release,b.release) || !java.util.Arrays.equals(a.broken,b.broken))
+                throw new AssertionError("pause changed OD or LN release");
+        }
+    }
     public static void main(String[] args) throws Exception {
+        if(args.length==5 && args[2].equals("pause")) {checkPause(args);return;}
+        if(args.length==3 && args[2].equals("countdown")) {
+            Replay replay=new Replay(Files.readAllBytes(Paths.get(args[0])));
+            Chart chart=replay.match(Files.readAllBytes(Paths.get(args[1])));
+            if(replay.pauses!=0 || replay.malody.count!=chart.notes || replay.actions.get(0).time!=-1852)
+                throw new AssertionError("touch-only prelude and countdown");
+            return;
+        }
         checkMalody();
         checkPacing();
         checkTiming();

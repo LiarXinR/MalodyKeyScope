@@ -1,0 +1,3 @@
+native/analysis.js text eol=lf
+metadata/META-INF/xposed/* text eol=lf
+assets/* -text

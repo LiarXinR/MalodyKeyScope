@@ -186,7 +186,8 @@ final class Replay {
         decode(c);
         return c;
     }
-    // Only a neutral rewind with no scoring events is safe to discard.
+    // Keep the original judgement stream. During a resume countdown only
+    // track the physical keys until the clock returns to the pause point.
     void decode(Chart c) throws IOException {
         actions.clear();pauses=0;malody=null;
         int[][] indices=new int[4][];
@@ -209,9 +210,9 @@ final class Replay {
         }
         MalodyAcc converted=new MalodyAcc(c.notes);
         Arrays.fill(heads,0);
-        int[] ends=new int[4];Arrays.fill(ends,Integer.MIN_VALUE);
-        int held=0,guard=0,high=Integer.MIN_VALUE,prev=high,index=0,inputs=0;
+        int held=0,beforePause=0,guard=0,high=Integer.MIN_VALUE,prev=high,index=0,inputs=0;
         boolean recovering=false,clockJitter=false;
+        boolean onlyTouches=true,sawTouch=false,scoreUpdate=false;
         Fields row=new Fields(raw,0,raw.length);
         while(row.next()) if(row.field==9) {
             Fields f=row.child();
@@ -221,33 +222,59 @@ final class Replay {
                 if(f.field==2) seq=f.number();
             }
             require(index<400000 && seq==index++,"回放记录序号不连续或记录过多");
+            // Some starts record only touch positions before the countdown
+            // clock resets. No key, judgement or score is being replayed.
+            if(time<prev && time<0 && onlyTouches && sawTouch && pauses==0 && high<c.first) {
+                high=prev=Integer.MIN_VALUE;
+                clockJitter=false;
+            }
             // A short backwards timestamp in touch telemetry alone has no
             // effect on the ordered key stream. Never discard scoring inputs.
             if(time>=high) clockJitter=false;
             if(time<prev && !recovering && guard==0 && (long)high-time<=25)
                 clockJitter=true;
             if(time<prev && !clockJitter) {
-                require(!recovering && guard==0 && held==0 && ++pauses<=256,"暂停时按键状态不明");
-                for(Rework.Note n:c.objects)
-                    require(!(n.hold && n.h<=high && high<n.t && ends[n.k]<n.h),"暂停跨越未结束的长条");
+                require(!scoreUpdate || converted.count>0,"暂停前有计分记录但缺少音符判定");
+                require(!recovering && guard==0 && ++pauses<=256,"暂停时按键状态不明");
+                beforePause=held;
                 recovering=true;
             }
             prev=time;
-            if(recovering && time>=high){guard=held;held=0;recovering=false;}
+            int atBoundary=0;
+            if(recovering && time>=high) {
+                // Re-gripping the same lane continues the original press. If
+                // released and not re-gripped, the song was frozen at high.
+                if(time==high) atBoundary=beforePause;
+                else releaseMissing(beforePause & ~held,high);
+                // A new key held solely for the countdown cannot hit a note.
+                guard=held & ~beforePause;
+                held&=beforePause;
+                recovering=false;
+            }
             int guarded=guard;
             f=row.child();
             while(f.next()) if(f.field==3) {
                 Fields cell=f.child();
                 while(cell.next()) {
                     int tag=cell.field;
+                    if(tag==21) sawTouch=true;
+                    else onlyTouches=false;
+                    if(tag>=41 && tag<=45) scoreUpdate=true;
                     if(clockJitter) require(tag==21,"回放时间倒退期间存在按键或判定");
-                    if(recovering) require(tag==1||tag==2||tag==11||tag==12||tag==32,"暂停倒带期间存在判定或计分");
+                    if(recovering) require(tag==1||tag==2||tag==11||tag==12||tag==21||tag==32,
+                            "暂停恢复时出现额外判定或无法核对的记录");
                     if(tag==1 || tag==2) {
                         int k=cell.number();
                         require(k>=0 && k<4 && ++inputs<=400000,"按键列号或数量不支持");
                         if((mods&4)!=0) k=3-k;
                         int bit=1<<k;
                         if((guard&bit)!=0){if(tag==2) guard&=~bit;continue;}
+                        if((atBoundary&bit)!=0) {
+                            // A re-grip exactly at catch-up also joins the original hold.
+                            atBoundary&=~bit;
+                            if(tag==1){held|=bit;continue;}
+                        }
+                        if(tag==1) guarded&=~bit;
                         held=tag==1?held|bit:held&~bit;
                         if(!recovering) actions.add(new Action(time,k,tag==1));
                     } else if(tag==31) {
@@ -266,10 +293,10 @@ final class Replay {
                             int pos=indices[k][heads[k]++];
                             converted.record(pos,grade==1 && interaction==0?MalodyAcc.NO_INPUT:time-c.malodyHead(pos),judgeSpeed);
                         }
-                        if((timing&2048)!=0) ends[k]=time;
                     }
                 }
             }
+            if(atBoundary!=0) releaseMissing(atBoundary & ~held,high);
             high=Math.max(high,time);
         }
         require(!recovering && guard==0 && !actions.isEmpty(),"按键记录缺失或暂停恢复不完整");
@@ -283,6 +310,10 @@ final class Replay {
         require(high>=(held==0?lastHead:c.last)-190*rate,"回放未覆盖谱面结尾");
         for(int n:heads) require(n==0,"各列判定数与原谱不符，可能存在变换或记录不全");
         malody=converted;
+    }
+    private void releaseMissing(int released,int time) {
+        for(int k=0;k<4;k++) if((released & (1<<k))!=0)
+            actions.add(new Action(time,k,false));
     }
     boolean transformed(){return (mods&~(1|8|16|32|64|256|512|1024))!=0;}
 }

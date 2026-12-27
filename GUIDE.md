@@ -1,6 +1,6 @@
 # KeyScope 使用指南
 
-[返回首页](README.md) · [下载 APK](https://github.com/LiarXinR/MalodyKeyScope/releases/download/v1.0.1-preview/KeyScope-1.0.1-preview-release.apk) · [常见问题](#常见问题)
+[返回首页](README.md) · [下载 APK](https://github.com/LiarXinR/MalodyKeyScope/releases/download/v1.0.2-preview/KeyScope-1.0.2-preview-release.apk) · [常见问题](#常见问题)
 
 **选谱**　[首次使用](#首次使用) · [候选难度](#选歌与候选难度) · [键型与长条](#键型与长条) · [选段与倍率](#选段与倍率)<br>
 **游玩**　[实时难度](#实时难度小窗) · [位置与大小](#位置与大小) · [结算换算](#结算与判定设置)<br>
@@ -84,7 +84,7 @@
 
 完整的 **4K Key** 回放匹配到原谱后，在结算卡片或 App「成绩回放」里切换 **Malody ACC** 和 **osu!mania**。
 
-**Malody ACC**　首次载入一局时使用原档。点 A–E 切换档位，打开 Pro 会保留当前字母。例如普通 C 的回放，点 E 再打开 Pro 即可估算 Pro E 的 ACC。结算卡片点「键型」可展开详情。回放逐键判定采用 BEST、COOL、GOOD、MISS，长条只统计头部。Pro 参考 ddtt0 的 malodyjudge_simplelua 判定窗。
+**Malody ACC**　首次载入一局时使用原档。点 A–E 切换档位，打开 Pro 会保留当前字母。例如普通 C 的回放，点 E 再打开 Pro 即可估算 Pro E 的 ACC。开启键型显示后，结算卡片会在成绩下方直接显示键型分布。回放逐键判定采用 BEST、COOL、GOOD、MISS，长条只统计头部。Pro 参考 ddtt0 的 malodyjudge_simplelua 判定窗。
 
 普通加减速 Mod 和 Turbo 的判定窗不同。以普通 C 为例，Turbo 1.20× 保持现实时间的 45 ms 分界，Dash 1.20× 折合约 37.5 ms。程序会读取回放设置，不用手动调速。
 
