@@ -209,4 +209,20 @@ ENTRY int Java_app_keyscope_rhythm_UnityScene_readScene(void *env,void *cls) {
 
 #ifndef SCENE_TEST
 #include "selection.h"
+// The portable host declares these methods in the same loader as the game.
+ENTRY int Java_app_keyscope_host_HostScene_readScene(void *e,void *c) {
+    return Java_app_keyscope_rhythm_UnityScene_readScene(e,c);
+}
+ENTRY Ref Java_app_keyscope_host_HostScene_readSelectedPath(void *e,void *c,int s) {
+    return Java_app_keyscope_rhythm_UnityScene_readSelectedPath(e,c,s);
+}
+ENTRY int Java_app_keyscope_host_HostScene_readRate(void *e,void *c) {
+    return Java_app_keyscope_rhythm_UnityScene_readRate(e,c);
+}
+ENTRY Ref Java_app_keyscope_host_HostScene_readReplay(void *e,void *c,int s) {
+    return Java_app_keyscope_rhythm_UnityScene_readReplay(e,c,s);
+}
+ENTRY Ref Java_app_keyscope_host_HostScene_readReplayClock(void *e,void *c) {
+    return Java_app_keyscope_rhythm_UnityScene_readReplayClock(e,c);
+}
 #endif

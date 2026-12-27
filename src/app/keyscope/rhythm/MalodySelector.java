@@ -29,7 +29,7 @@ final class MalodySelector extends LinearLayout {
             LayoutParams lp=new LayoutParams(0,h,1);
             lp.setMargins(dp(2),dp(3),dp(2),dp(3));addView(t,lp);
         }
-        pro.setText("Pro");pro.setTextSize(small?13:15);pro.setTextColor(Appearance.INK);
+        pro.setText("Pro");pro.setTextSize(small?13:15);pro.setTextColor(Appearance.theme.ink);
         pro.setPadding(dp(6),0,pro.getPaddingRight(),0);
         addView(pro,new LayoutParams(WRAP_CONTENT,h));
         bind(2);

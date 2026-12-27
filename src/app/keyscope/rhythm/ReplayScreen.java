@@ -55,17 +55,17 @@ final class ReplayScreen extends ReplayPlayback {
         d=a.getResources().getDisplayMetrics().density;
         dialog=new Dialog(app,android.R.style.Theme_Material_NoActionBar_Fullscreen);
         LinearLayout root=new LinearLayout(a);root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(Appearance.CANVAS);root.setPadding(dp(8),dp(4),dp(8),dp(4));
+        root.setBackgroundColor(Appearance.theme.canvas);root.setPadding(dp(8),dp(4),dp(8),dp(4));
         LinearLayout header=row(root);
         button(header,"‹ 返回",v->dismiss());
-        TextView title=label(header,"  "+(notes.malody>=0?Replay.judgeName(notes.malody)+"  ·  ":"")+item.c.title+"    /    "+item.c.version,16,Color.WHITE,true);
+        TextView title=label(header,"  "+(notes.malody>=0?Replay.judgeName(notes.malody)+"  ·  ":"")+item.c.title+"    /    "+item.c.version,16,Appearance.theme.ink,true);
         title.setTypeface(Typeface.DEFAULT_BOLD);
         difficulty=new ReplayDifficulty(a);
         difficulty.bind(difficultyTask);
         boolean narrow=a.getResources().getConfiguration().screenWidthDp<640;
         if(narrow) root.addView(difficulty,new LinearLayout.LayoutParams(MATCH_PARENT,dp(26)));
         else header.addView(difficulty,new LinearLayout.LayoutParams(dp(224),dp(42)));
-        page=label(header,"",13,0xffbdc5d3,false);
+        page=label(header,"",13,Appearance.theme.secondary,false);
         zoom=button(header,"2.5 秒 / 栏",v->{
             book.span=book.span==2500?1500:book.span==1500?4000:2500;
             ((TextView)v).setText(fmt("%.1f 秒 / 栏",book.span/1000.));painted=-1;update();
@@ -75,8 +75,8 @@ final class ReplayScreen extends ReplayPlayback {
         paper.addView(sheet);paper.addView(cursor);
         root.addView(paper,new LinearLayout.LayoutParams(MATCH_PARENT,0,1));
         LinearLayout readout=row(root);
-        info=label(readout,"",14,0xffe6ebf1,true);
-        clock=label(readout,"",14,0xffffce76,false);
+        info=label(readout,"",14,Appearance.theme.ink,true);
+        clock=label(readout,"",14,Appearance.theme.gold,false);
         seek=new SeekBar(app);Appearance.tint(seek);seek.setMax(book.end-book.start);
         root.addView(seek,new LinearLayout.LayoutParams(MATCH_PARENT,dp(32)));
         seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
@@ -92,7 +92,7 @@ final class ReplayScreen extends ReplayPlayback {
         button(controls,"从头",v->go(book.start,0));
         button(controls,"上页",v->go(Math.max(book.start,book.origin()-book.width()),-1));
         button(controls,"下页",v->{if(book.page()+1<book.pages()) go(book.origin()+book.width(),-1);});
-        label(controls,fmt("   %.2f×   ·   从下往上，逐栏向右",book.rate),13,0xffb0bbcb,true);
+        label(controls,fmt("   %.2f×   ·   从下往上，逐栏向右",book.rate),13,Appearance.theme.secondary,true);
         music=button(controls,"配乐中",v->toggleMusic());
         music.setOnLongClickListener(v->{chooseMusic();return true;});
         if(a.getResources().getDisplayMetrics().widthPixels/d<500) {

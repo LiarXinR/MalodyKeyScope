@@ -4,7 +4,9 @@ from pathlib import Path
 root=Path(__file__).resolve().parents[1]
 import xml.etree.ElementTree as ET
 version=ET.parse(root/'AndroidManifest.xml').getroot().attrib['{http://schemas.android.com/apk/res/android}versionName']
-path=root/f'KeyScope-{version}-debug.apk'
+build=ET.parse(root/'AndroidManifest.xml').getroot().attrib['{http://schemas.android.com/apk/res/android}versionCode']
+assert f'int BUILD={build};' in (root/'src/app/keyscope/rhythm/GameHosts.java').read_text(encoding='utf8'), 'Sync GameHosts.BUILD with versionCode'
+path=root/f'KeyScope-{version}-release.apk'
 if len(sys.argv)==2: path=Path(sys.argv[1])
 with zipfile.ZipFile(path) as z:
     assert z.testzip() is None
@@ -21,9 +23,14 @@ with zipfile.ZipFile(path) as z:
     assert b'Etterna' in z.read('assets/Etterna-LICENSE.txt')
     assert z.getinfo(names[0]).compress_type==0
     data=z.read(names[0])
+    assert b'KeyScopeHost' in z.read('assets/host.bin') and len(z.read('assets/host.bin'))<65536
+    assert not any(n.lower().endswith(('.p12','.key','.jks','.keystore','.dpapi','.apk')) for n in z.namelist())
+    import hashlib
+    assert hashlib.sha256(z.read('assets/host.bin')).hexdigest() in (root/'src/app/keyscope/rhythm/GamePackage.java').read_text(encoding='utf8'), 'Register the new loader version before releasing'
     dex=z.read('classes.dex')
-    for cls in ('UnityScene','Rework','SunnyRanks','ChartPaths','Dashboard','SettingsReceiver','Replay','Rejudge','Roxy','Azusa','Review','ReplayTimeline','ReplayScreen','ReplayPages'):
+    for cls in ('ThemeColors','Sheet','PortableKey','SigningPanel','InstallTools','UpdateProvider','TransferProgress','BackupLibrary','Diagnostics','Issue','MigrationJob','GamePackage','GameBackup','TransferService','LocalSigner','UnityScene','Rework','SunnyRanks','ChartPaths','Dashboard','SettingsReceiver','Replay','Rejudge','Roxy','Azusa','Review','ReplayTimeline','ReplayScreen','ReplayPages'):
         assert ('Lapp/keyscope/rhythm/'+cls+';').encode() in dex,cls
+    assert b'Lrikka/shizuku/ShizukuProvider;' in dex and b'Lcom/android/apksig/ApkSigner;' in dex
     assert b'readSelectedPath' in dex
     assert b'Lapp/keyscope/rhythm/GameSupport;' in dex and b'untested game build' not in dex
     assert b'unsupported game version' not in dex and b'canProbe' not in dex
@@ -39,7 +46,7 @@ with zipfile.ZipFile(path) as z:
     assert 'KeyScope 谱面分析'.encode('utf-8') in z.read('resources.arsc')
     assert z.read('META-INF/xposed/java_init.list').strip()==b'app.keyscope.rhythm.Entry'
     assert b'app.keyscope.rhythm' in dex
-    for mode in ('跟随游玩小窗', '把选段当作新谱'):
+    for mode in ('跟随游玩小窗', '把选段当成新谱'):
         assert mode.encode('utf-8') in dex,mode
 def unpack(f,off): return struct.unpack_from('<'+f,data,off)
 assert data[:6]==b'\x7fELF\x02\x01' and unpack('HH',16)==(3,183)
@@ -69,5 +76,7 @@ for _,t,_,_,start,size,strings,_,_,stride in headers:
             if tag==1: libs.append(name(strings,val))
 assert libs==['libdl.so'],libs
 assert imports=={'dlopen','dlsym'},imports
-assert exports=={'Java_app_keyscope_rhythm_UnityScene_readScene','Java_app_keyscope_rhythm_UnityScene_readSelectedPath','Java_app_keyscope_rhythm_UnityScene_readRate','Java_app_keyscope_rhythm_UnityScene_readReplay','Java_app_keyscope_rhythm_UnityScene_readReplayClock','native_init'},exports
+assert exports=={'native_init'}|{'Java_app_keyscope_'+owner+'_'+method
+    for owner in ('rhythm_UnityScene','host_HostScene')
+    for method in ('readScene','readSelectedPath','readRate','readReplay','readReplayClock')},exports
 print('PASS: ARM64, 16 KiB alignment, scene and selection readers, libdl imports, LSPosed scope and APK CRC')

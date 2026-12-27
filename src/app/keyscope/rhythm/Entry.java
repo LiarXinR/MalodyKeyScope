@@ -15,6 +15,7 @@ public final class Entry extends XposedModule {
     }
     @Override public void onPackageReady(PackageReadyParam p) {
         if(!main || !p.isFirstPackage() || !HOST.equals(p.getPackageName())) return;
+        if(GameHosts.PORTABLE.equals(p.getApplicationInfo().className)) return;
         // Subscribe before UnityPlayer loads the game, not on first resume.
         try {
             System.loadLibrary("insightscene");
@@ -40,6 +41,7 @@ public final class Entry extends XposedModule {
     static final class Lifecycle implements Application.ActivityLifecycleCallbacks {
         Panel panel;
         Activity current;
+        int generation;
         private static boolean unity(View v) {
             if(v.getClass().getName().startsWith("com.unity3d.player.")) return true;
             if(v instanceof ViewGroup) {
@@ -50,14 +52,16 @@ public final class Entry extends XposedModule {
         }
         @Override public void onActivityResumed(Activity a) {
             current=a;
-            a.getWindow().getDecorView().postDelayed(() -> attach(a,0),450);
+            int token=++generation;
+            if(panel!=null && panel.a==a){attach(a,0,token);return;}
+            a.getWindow().getDecorView().postDelayed(() -> attach(a,0,token),450);
         }
-        void attach(Activity a,int attempt) {
-            if(current!=a || a.isDestroyed() || a.isFinishing()) return;
+        void attach(Activity a,int attempt,int token) {
+            if(generation!=token || current!=a || a.isDestroyed() || a.isFinishing()) return;
             try {
                 View decor=a.getWindow().getDecorView();
                 if(!unity(decor) && !a.getClass().getName().contains("UnityPlayer")) {
-                    if(attempt<4) decor.postDelayed(()->attach(a,attempt+1),650);
+                    if(attempt<4) decor.postDelayed(()->attach(a,attempt+1,token),650);
                     else Log.i(TAG,"Unity view not found");
                     return;
                 }

@@ -1,6 +1,5 @@
 package app.keyscope.rhythm;
 
-import android.app.AlertDialog;
 import android.content.*;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -14,15 +13,15 @@ import static app.keyscope.rhythm.Panel.*;
 
 /** Home screen of the existing launcher activity. Only Options crosses into the game. */
 final class Dashboard {
-    private static final String[] TABS={"选谱卡片","成绩回放","联动检查","游玩小窗","通用设置"};
+    private static final String[] TABS={"选谱卡片","成绩回放","联动检查","游玩小窗","通用设置","主题色"};
+    private static final int THEMES=5;
     private static final String[] SHORT={"卡片","回放","联动","小窗","设置"};
-    private static final int BACK=0xff10121c,SURFACE=0xff1a1d2b,EDGE=0xff303446,LILAC=0xffbcaaff;
     private final boolean sidebar;
     private TextView notice;
     private LayoutSample sample;
     private Switch master;
-    private int accent(){return tab==0?LILAC:CYAN;}
-    private int active(){return tab==0?0xff352e50:0xff1b393d;}
+    private int accent(){return Appearance.theme.accent;}
+    private int active(){return Appearance.theme.active;}
     private static final int REPLAY=8;
     private final Preview a;
     private final ExecutorService worker;
@@ -61,21 +60,21 @@ final class Dashboard {
     }
     private LinearLayout section(LinearLayout parent,String title) {
         LinearLayout box=layout(false);
-        box.setBackground(Appearance.shape(box,SURFACE,EDGE,18));
+        box.setBackground(Appearance.shape(box,Appearance.theme.surface,Appearance.theme.edge,18));
         box.setPadding(dp(17),dp(12),dp(17),dp(14));
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(MATCH_PARENT,WRAP_CONTENT);
         lp.topMargin=dp(14);
         parent.addView(box,lp);
-        label(box,title,17,WHITE,true).setPadding(0,dp(3),0,dp(10));
+        label(box,title,17,Appearance.theme.ink,true).setPadding(0,dp(3),0,dp(10));
         return box;
     }
     private void divider(LinearLayout parent){
-        View line=new View(a);line.setBackgroundColor(Appearance.EDGE);
+        View line=new View(a);line.setBackgroundColor(Appearance.theme.edge);
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(MATCH_PARENT,Math.max(1,dp(1)/2));
         lp.setMargins(0,dp(9),0,dp(9));parent.addView(line,lp);
     }
     private TextView action(LinearLayout parent,String title,boolean active,View.OnClickListener listener) {
-        TextView v=label(null,title,14,WHITE,true);
+        TextView v=label(null,title,14,Appearance.theme.ink,true);
         Appearance.button(v,active);
         v.setMaxLines(2);v.setPadding(dp(3),0,dp(3),0);
         v.setAutoSizeTextTypeUniformWithConfiguration(10,14,1,android.util.TypedValue.COMPLEX_UNIT_SP);
@@ -89,6 +88,10 @@ final class Dashboard {
     private TextView odValue;
     private final Runnable[] layouts=new Runnable[2];
     private final SharedPreferences.OnSharedPreferenceChangeListener changed=(p,key)->{
+        if(GameHosts.KEY.equals(key)) {
+            sourceChanged();
+            return;
+        }
         if("od".equals(key) || "tails".equals(key)) refreshJudge();
         if(tab==2 && ("readerTime".equals(key) || "request".equals(key))) refreshConnection();
         if("flags".equals(key) || "order".equals(key)) updateSample();
@@ -99,15 +102,17 @@ final class Dashboard {
         String key=play?"dan":"card",name=play?"游玩小窗":"分析卡片";
         int max=play?165:140;
         LinearLayout heading=row(box);
-        TextView title=label(null,name,15,WHITE,true);
+        TextView title=label(null,name,15,Appearance.theme.ink,true);
         heading.addView(title,new LinearLayout.LayoutParams(0,WRAP_CONTENT,1));
-        TextView value=label(heading,"",14,CYAN,true);
+        TextView value=label(heading,"",14,accent(),true);
         SeekBar size=new SeekBar(a);size.setMax(max-50);Appearance.tint(size);
         size.setContentDescription(name+"大小，50% 到 "+max+"%");
         box.addView(size,new LinearLayout.LayoutParams(MATCH_PARENT,dp(40)));
         LinearLayout row=layout(true);box.addView(row);
         String[] names={"左上","右上",play?"左中":"左下",play?"右中":"右下","重置"};
-        int[] left={12,990,12,990,play?990:12},top={55,55,play?500:945,play?500:945,play?55:500};
+        int[] left={Options.LEFT,990,Options.LEFT,990,Options.LEFT};
+        int bottom=Options.defaultY(play);
+        int[] top={55,55,bottom,bottom,bottom};
         TextView[] choices=new TextView[5];
         for(int i=0;i<5;i++){
             int pos=i;
@@ -115,6 +120,7 @@ final class Dashboard {
                 SharedPreferences.Editor edit=prefs.edit().putInt(key+"X",left[pos]).putInt(key+"Y",top[pos]);
                 if(pos==4) edit.putInt(key+"Scale",100);
                 edit.apply();
+                HistoryLink.pushSettings();
             });
             choices[i].setSingleLine();choices[i].setPadding(0,0,0,0);
             choices[i].setContentDescription(name+" · "+names[i]);
@@ -134,7 +140,7 @@ final class Dashboard {
         layouts[play?1:0]=()->{refresh.run();updateSample();};refresh.run();
         size.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
             public void onProgressChanged(SeekBar s,int value,boolean user){
-                if(user) prefs.edit().putInt(key+"Scale",value+50).apply();
+                if(user) {prefs.edit().putInt(key+"Scale",value+50).apply();HistoryLink.pushSettings();}
             }
             public void onStartTrackingTouch(SeekBar s){}
             public void onStopTrackingTouch(SeekBar s){}
@@ -152,16 +158,10 @@ final class Dashboard {
     }
     private Switch setting(LinearLayout parent,String text,boolean checked){
         Switch sw=new Switch(a);
-        Appearance.tint(sw);sw.setText(text);sw.setTextSize(15);sw.setTextColor(WHITE);sw.setMinHeight(dp(48));
-        if(tab==0) tintCard(sw);
+        Appearance.tint(sw);sw.setText(text);sw.setTextSize(15);sw.setTextColor(Appearance.theme.ink);sw.setMinHeight(dp(48));
         sw.setChecked(checked);
         parent.addView(sw,new LinearLayout.LayoutParams(MATCH_PARENT,WRAP_CONTENT));
         return sw;
-    }
-    private void tintCard(Switch sw) {
-        int[][] states={{android.R.attr.state_checked},{}};
-        sw.setThumbTintList(new android.content.res.ColorStateList(states,new int[]{LILAC,0xffc4cada}));
-        sw.setTrackTintList(new android.content.res.ColorStateList(states,new int[]{0xff5f5085,0xff45495c}));
     }
     private Switch toggle(LinearLayout parent,String text,int flag) {
         Switch sw=setting(parent,text,flag==0?tails:options.has(flag));
@@ -176,23 +176,26 @@ final class Dashboard {
         if(flag==0) tailSwitch=sw;
         return sw;
     }
-    Dashboard(Preview a,ExecutorService worker,int initial) {
+    Dashboard(Preview a,ExecutorService worker,int initial,boolean expanded) {
+        paletteOpen=expanded;
         this.a=a;this.worker=worker;
-        wide=a.getResources().getConfiguration().screenWidthDp>=780;
         review=a.getLastNonConfigurationInstance() instanceof Review?(Review)a.getLastNonConfigurationInstance():new Review();
         followLatest=review.a==null;
         prefs=SettingsReceiver.prefs(a);
+        String host=GameHosts.last(a);
+        if(!host.equals(review.host)){review.clear();followLatest=true;review.host=host;}
         prefs.registerOnSharedPreferenceChangeListener(changed);
         options=SettingsReceiver.read(a);
         tails=prefs.getBoolean("tails",true);od=prefs.getInt("od",80);
         int widthDp=a.getResources().getConfiguration().screenWidthDp;
         int heightDp=a.getResources().getConfiguration().screenHeightDp;
-        sidebar=widthDp>=930 && heightDp>=480;
+        sidebar=ThemeColors.sidebar(widthDp,heightDp);
+        wide=widthDp-(sidebar?186:0)>=740;
         LinearLayout main=layout(sidebar);
-        main.setBackgroundColor(BACK);
+        main.setBackgroundColor(Appearance.theme.canvas);
         LinearLayout side=sidebar?layout(false):main;
         if(sidebar){
-            side.setBackgroundColor(0xff151723);
+            side.setBackgroundColor(Appearance.theme.light?Appearance.theme.surface:0xff151723);
             side.setPadding(dp(14),dp(18),dp(14),dp(15));
             main.addView(side,new LinearLayout.LayoutParams(dp(186),MATCH_PARENT));
         }
@@ -204,12 +207,12 @@ final class Dashboard {
         LinearLayout brand=layout(false);
         brand.setPadding(dp(9),0,0,0);
         header.addView(brand,new LinearLayout.LayoutParams(0,WRAP_CONTENT,1));
-        TextView name=label(brand,"KeyScope",18,WHITE,true);
+        TextView name=label(brand,"KeyScope",18,Appearance.theme.ink,true);
         name.setPadding(0,0,0,0);
         String version="";
         try { version="v"+a.getPackageManager().getPackageInfo(a.getPackageName(),0).versionName; }
         catch(android.content.pm.PackageManager.NameNotFoundException ignored) {}
-        TextView ver=label(brand,version,11,MUTED,false);ver.setPadding(0,0,0,0);
+        TextView ver=label(brand,version,11,Appearance.theme.secondary,false);ver.setPadding(0,0,0,0);
         tabs=layout(!sidebar);
         if(sidebar){
             ScrollView nav=new ScrollView(a);
@@ -223,11 +226,11 @@ final class Dashboard {
         if(sidebar) main.addView(scroll,new LinearLayout.LayoutParams(0,MATCH_PARENT,1));
         else {
             main.addView(scroll,new LinearLayout.LayoutParams(MATCH_PARENT,0,1));
-            tabs.setBackgroundColor(SURFACE);tabs.setPadding(dp(4),dp(2),dp(4),dp(2));
+            tabs.setBackgroundColor(Appearance.theme.surface);tabs.setPadding(dp(4),dp(2),dp(4),dp(2));
             main.addView(tabs,new LinearLayout.LayoutParams(MATCH_PARENT,WRAP_CONTENT));
         }
         FrameLayout root=new FrameLayout(a);
-        root.setBackgroundColor(BACK);
+        root.setBackgroundColor(Appearance.theme.canvas);
         root.setOnApplyWindowInsetsListener((v,i)->{
             int l=i.getSystemWindowInsetLeft(),t=i.getSystemWindowInsetTop(),r=i.getSystemWindowInsetRight(),b=i.getSystemWindowInsetBottom();
             DisplayCutout cut=i.getDisplayCutout();
@@ -239,23 +242,28 @@ final class Dashboard {
         });
         root.addView(main,new FrameLayout.LayoutParams(Math.min(dp(1300),dp(widthDp)),MATCH_PARENT,Gravity.CENTER_HORIZONTAL));
         a.setContentView(root);
+        if(!sidebar&&initial==THEMES)initial=4;
         select(initial>=0 && initial<TABS.length?initial:review.a==null?0:1);
     }
     int currentTab(){return tab;}
     Review retained(){return review;}
     private void select(int index) {
         closeInline();
-        tab=index;sample=null;notice=null;Arrays.fill(layouts,null);
+        tab=index;sample=null;notice=null;Arrays.fill(layouts,null);Arrays.fill(examples,null);
         page.removeAllViews();tabs.removeAllViews();scroll.scrollTo(0,0);
-        for(int i:new int[]{0,3,1,4,2}){
+        for(int i:ThemeColors.navigation(sidebar)){
             if(sidebar && (i==0 || i==4)){
-                TextView group=label(tabs,i==0?"分析工具":"应用",12,MUTED,true);
+                TextView group=label(tabs,i==0?"分析工具":"应用",12,Appearance.theme.secondary,true);
                 group.setPadding(dp(12),dp(24),0,dp(7));
             }
-            TextView t=label(null,sidebar?TABS[i]:SHORT[i],sidebar?16:13,tab==i?accent():MUTED,tab==i);
+            TextView t=label(null,sidebar?TABS[i]:SHORT[i],sidebar?16:13,tab==i?accent():Appearance.theme.secondary,tab==i);
             t.setSingleLine(true);t.setHorizontallyScrolling(false);
             t.setAutoSizeTextTypeUniformWithConfiguration(10,sidebar?16:13,1,android.util.TypedValue.COMPLEX_UNIT_SP);
             t.setSelected(tab==i);t.setContentDescription(TABS[i]);
+            if(i==THEMES){
+                GradientDrawable dot=bg(accent(),8);dot.setBounds(0,0,dp(13),dp(13));
+                t.setCompoundDrawablesRelative(null,null,dot,null);
+            }
             t.setGravity(sidebar?Gravity.CENTER_VERTICAL:Gravity.CENTER);
             t.setPadding(dp(sidebar?13:2),0,dp(sidebar?7:2),0);
             t.setOnClickListener(v->{if(tab!=i)select(i);else scroll.smoothScrollTo(0,0);});
@@ -267,19 +275,19 @@ final class Dashboard {
         int margin=sidebar?24:wide?18:12;
         page.setPadding(dp(margin),dp(sidebar?20:4),dp(margin),dp(30));
         LinearLayout title=row(page);title.setGravity(Gravity.CENTER_VERTICAL);
-        TextView heading=label(null,TABS[tab],sidebar?28:22,WHITE,true);
+        TextView heading=label(null,TABS[tab],sidebar?28:22,Appearance.theme.ink,true);
         title.addView(heading,new LinearLayout.LayoutParams(0,WRAP_CONTENT,1));
         if(tab==0){
-            TextView open=label(title,"打开谱面预览",13,LILAC,true);
+            TextView open=label(title,"打开谱面预览",13,accent(),true);
             open.setGravity(Gravity.CENTER);open.setPadding(dp(12),0,dp(12),0);open.setMinHeight(dp(42));
-            Appearance.interactive(open,active(),0xff544c77,12);
+            Appearance.interactive(open,active(),Appearance.theme.track,12);
             open.setOnClickListener(v->a.startActivity(new Intent(a,Preview.class).putExtra("preview",true)));
         }
-        if(tab==3) label(title,"LiveDan",14,CYAN,true);
+        if(tab==3) label(title,"LiveDan",14,accent(),true);
         if(tab==0 || tab==3){
-            notice=label(page,"",13,Appearance.GOLD,false);
+            notice=label(page,"",13,Appearance.theme.gold,false);
             settings();updateSample();
-        }else if(tab==1) files();else if(tab==2) checks();else general();
+        }else if(tab==1) files();else if(tab==2) checks();else if(tab==THEMES)themePage();else general();
     }
     private void updateSample(){
         if(notice!=null){
@@ -289,7 +297,7 @@ final class Dashboard {
         if(sample!=null) sample.update(options);
     }
     private void choice(LinearLayout box,String title,String[] choices,int selected,java.util.function.IntConsumer change){
-        TextView anchor=label(box,"",15,WHITE,false);
+        TextView anchor=label(box,"",15,Appearance.theme.ink,false);
         anchor.setGravity(Gravity.CENTER_VERTICAL);anchor.setMinHeight(dp(50));
         Appearance.interactive(anchor,0,0,10);
         int[] current={selected};
@@ -306,10 +314,10 @@ final class Dashboard {
             int w=Math.min(dp(225),Math.max(dp(150),v.getWidth()));
             PopupWindow menu=new PopupWindow(sv,w,WRAP_CONTENT,true);
             menu.setOutsideTouchable(true);menu.setElevation(dp(10));
-            menu.setBackgroundDrawable(Appearance.shape(list,SURFACE,EDGE,16));
+            menu.setBackgroundDrawable(Appearance.shape(list,Appearance.theme.surface,Appearance.theme.edge,16));
             for(int i=0;i<choices.length;i++){
                 int n=i;boolean on=current[0]==i;
-                TextView item=label(list,choices[i]+(on?"    ✓":""),15,on?accent():WHITE,on);
+                TextView item=label(list,choices[i]+(on?"    ✓":""),15,on?accent():Appearance.theme.ink,on);
                 item.setMinHeight(dp(47));item.setGravity(Gravity.CENTER_VERTICAL);item.setPadding(dp(13),dp(7),dp(8),dp(7));
                 Appearance.interactive(item,on?active():0,0,10);
                 item.setOnClickListener(t->{current[0]=n;change.accept(n);paint.run();menu.dismiss();updateSample();});
@@ -318,10 +326,10 @@ final class Dashboard {
         });
     }
     private void segmentModes(LinearLayout box){
-        TextView hint=label(null,"",13,MUTED,false);
+        TextView hint=label(null,"",13,Appearance.theme.secondary,false);
         String[] hints={"沿用小窗分段，查看选段的平均难度和峰值。","用当前算法单独计算选段的星数和段位，短片段的估计可能偏低。"};
         int index=options.has(Options.SLICE)?1:0;
-        choice(box,"选段计算方式",new String[]{"跟随游玩小窗","把选段当作新谱"},index,i->{
+        choice(box,"选段计算方式",new String[]{"跟随游玩小窗","把选段当成新谱"},index,i->{
             options=new Options(options.order(),i==1?options.flags|Options.SLICE:options.flags&~Options.SLICE);
             SettingsReceiver.save(a,options);hint.setText(hints[i]);
         });
@@ -347,7 +355,7 @@ final class Dashboard {
         LinearLayout show=section(right,hud?"小窗预览":"卡片预览");
         sample=new LayoutSample(a,hud);
         show.addView(sample,new LinearLayout.LayoutParams(MATCH_PARENT,dp(hud?140:wide?330:292)));
-        if(!hud) label(show,"这里预览布局。想查看真实评级，请点「打开谱面预览」。",12,MUTED,false);
+        if(!hud) label(show,"这里预览布局。想查看真实评级，请点「打开谱面预览」。",12,Appearance.theme.secondary,false);
         if(hud){
             LinearLayout when=section(left,"显示时机");
             defaultOnSwitch(when,"单人游玩时显示",Options.DISABLE_LIVE_DAN);
@@ -355,25 +363,25 @@ final class Dashboard {
             defaultOnSwitch(when,"观看回放时显示",Options.DISABLE_REPLAY_DAN);
             LinearLayout segments=section(left,"分段分析");
             defaultOnSwitch(segments,"自适应分段",Options.FIXED_WINDOW);
-            label(segments,"根据难度变化切段，分别估算单点和长条。关闭后每秒更新，取前 2 秒和后 1 秒。",13,MUTED,false);
+            label(segments,"根据难度变化切段，分别估算单点和长条。关闭后每秒更新，取前 2 秒和后 1 秒。",13,Appearance.theme.secondary,false);
             defaultOnSwitch(segments,"标记 Vibro 段",Options.NO_LIVE_VIBRO);
-            label(segments,"遇到密集的单列连打时，用 VIBRO 代替该段的段位。",13,MUTED,false);
+            label(segments,"遇到密集的单列连打时，用 VIBRO 代替该段的段位。",13,Appearance.theme.secondary,false);
             placement(section(right,"位置与大小"),true);
             LinearLayout guide=section(left,"如何看小窗");
-            label(guide,"RC  单点      /      LN  长条",15,CYAN,true);
-            label(guide,"小窗只显示当前段的难度。拖动窗口移动位置，拖动右上角调整大小。",13,MUTED,false);
+            label(guide,"RC  单点      /      LN  长条",15,accent(),true);
+            label(guide,"小窗只显示当前段的难度。拖动窗口移动位置，拖动右上角调整大小。",13,Appearance.theme.secondary,false);
             return;
         }
         LinearLayout box=section(left,"常用算法");
         slots(row(box));
-        label(box,"点按更换。首位是默认算法，卡片会记住上次选择。",13,MUTED,false);
+        label(box,"点按更换。首位是默认算法，卡片会记住上次选择。",13,Appearance.theme.secondary,false);
         LinearLayout display=section(left,"显示设置");
         defaultOnSwitch(display,"多人选谱时显示卡片",Options.NO_ROOM_CARD);
         toggle(display,"难度走势与选段分析",Options.GRAPH);
         toggle(display,"原速与当前倍率对比",Options.COMPARE);
         toggle(display,"主要键型与占比",Options.PATTERNS);
         defaultOnSwitch(display,"最多的键型记为 100%",Options.PATTERN_SHARE);
-        label(display,"关闭后，卡片上列出的键型占比合计为 100%。",13,MUTED,false);
+        label(display,"关闭后，卡片上列出的键型占比合计为 100%。",13,Appearance.theme.secondary,false);
         toggle(display,"曲师和谱师",Options.AUTHORS);
         toggle(display,"谱面匹配状态",Options.DETAILS);
         placement(section(right,"位置与大小"),false);
@@ -383,10 +391,10 @@ final class Dashboard {
         choice(segments,"候选谱面计算",new String[]{"1 线程","2 线程","3 线程","4 线程"},options.threads()-1,i->{
             options=options.withThreads(i+1);SettingsReceiver.save(a,options);
         });
-        label(segments,"只影响按算法排序时同时分析的谱面数。发热时可选 1 线程。",13,MUTED,false);
+        label(segments,"只影响按算法排序时同时分析的谱面数。发热时可选 1 线程。",13,Appearance.theme.secondary,false);
         box=section(right,"长条与整谱识别");
         Switch improve=setting(box,"改进 Sunny LN 估计",options.has(Options.WINDOW_LN));
-        label(box,"跳过纯单点和长条稀少的部分，单独计算长条星数与段位。Proj7k 保留自己的评级。",13,MUTED,false);
+        label(box,"跳过纯单点和长条稀少的部分，单独计算长条星数与段位。Proj7k 保留自己的评级。",13,Appearance.theme.secondary,false);
         Switch breakdown=toggle(box,"分析谱面 LN 成分",Options.LN_COMPOSITION);
         breakdown.setEnabled(improve.isChecked());
         improve.setOnCheckedChangeListener((v,on)->{
@@ -394,36 +402,203 @@ final class Dashboard {
             breakdown.setEnabled(on);
             SettingsReceiver.save(a,options);
         });
-        label(box,"开启上方的改进估计后，卡片可显示 LN、HB、Mix、RC 各部分的音符占比。",13,MUTED,false);
+        label(box,"开启上方的改进估计后，卡片可显示 LN、HB、Mix、RC 各部分的音符占比。",13,Appearance.theme.secondary,false);
         divider(box);
         defaultOnSwitch(box,"整谱 Vibro 识别",Options.NO_VIBRO);
-        label(box,"识别高速震动谱。全谱命中时隐藏预估段位，小窗单独识别每一段。",13,MUTED,false);
+        label(box,"识别高速震动谱。全谱命中时隐藏预估段位，小窗单独识别每一段。",13,Appearance.theme.secondary,false);
         defaultOnSwitch(box,"SV 变速识别",Options.NO_SV);
-        label(box,"根据滚速变化标记变速谱。",13,MUTED,false);
+        label(box,"根据滚速变化标记变速谱。",13,Appearance.theme.secondary,false);
 
+    }
+    private boolean paletteOpen;
+    boolean paletteExpanded(){return paletteOpen;}
+    private final LayoutSample[] examples=new LayoutSample[2];
+    private void refreshExamples(){
+        ThemeColors theme=Appearance.gameTheme(a);
+        for(int i=0;i<examples.length;i++)if(examples[i]!=null)
+            examples[i].palette(theme,Appearance.transparency(a,i==1));
+    }
+    private void modes(LinearLayout parent,boolean game){
+        String key=game?ThemeColors.GAME_MODE:ThemeColors.MODE;
+        String section=game?"游戏内显示模式":"App 显示模式";
+        label(parent,section,15,Appearance.theme.ink,true);
+        String selected=prefs.getString(key,ThemeColors.DARK);
+        String[] ids={ThemeColors.DARK,ThemeColors.LIGHT,ThemeColors.AUTO};
+        String[] titles={"深色",game?"柔和浅色":"浅色",game?"跟随 App":"跟随系统"};
+        TextView[] controls=new TextView[3];
+        LinearLayout buttons=row(parent);
+        for(int i=0;i<ids.length;i++){
+            String mode=ids[i];
+            TextView button=action(buttons,titles[i],selected.equals(mode),v->{
+                if(mode.equals(prefs.getString(key,ThemeColors.DARK)))return;
+                prefs.edit().putString(key,mode).apply();
+                HistoryLink.pushSettings();
+                if(!game){a.recreate();return;}
+                for(int j=0;j<controls.length;j++){
+                    Appearance.button(controls[j],ids[j].equals(mode));
+                    controls[j].setContentDescription(section+"，"+titles[j]+(ids[j].equals(mode)?"，已选":""));
+                }
+                refreshExamples();
+            });
+            controls[i]=button;
+            button.setContentDescription(section+"，"+titles[i]+(selected.equals(mode)?"，已选":""));
+        }
+    }
+    private void applyTheme(ThemeColors palette){
+        if(palette==Appearance.theme)return;
+        prefs.edit().putString(ThemeColors.KEY,palette.id).apply();
+        Appearance.theme=palette;
+        Appearance.tint(master);
+        HistoryLink.pushSettings();
+        int y=scroll.getScrollY(),current=tab;
+        select(current);
+        if(y>0)scroll.post(()->{if(tab==current)scroll.scrollTo(0,y);});
+        page.announceForAccessibility("已应用"+palette.name);
+    }
+    private void palette(LinearLayout parent){
+        int available=a.getResources().getConfiguration().screenWidthDp-(sidebar?186:0);
+        int columns=ThemeColors.columns(sidebar&&wide?(Math.min(available,1114)-64)/2:available,a.getResources().getConfiguration().fontScale);
+        LinearLayout line=null;
+        for(int i=0;i<ThemeColors.ALL.length;i++){
+            if(i%columns==0)line=row(parent);
+            ThemeColors item=(Appearance.theme.light?ThemeColors.DAY:ThemeColors.ALL)[i];
+            boolean chosen=item==Appearance.theme;
+            LinearLayout tile=layout(true);
+            tile.setGravity(Gravity.CENTER_VERTICAL);
+            tile.setPadding(dp(sidebar?14:9),dp(8),dp(8),dp(8));
+            tile.setMinimumHeight(dp(sidebar?70:54));
+            tile.setFocusable(true);tile.setSelected(chosen);
+            tile.setContentDescription(item.name+(chosen?"，当前主题":""));
+            Appearance.interactive(tile,chosen?item.active:Appearance.theme.inset,chosen?item.accent:Appearance.theme.edge,14);
+            int diameter=dp(sidebar?30:22);
+            View swatch=new View(a);
+            GradientDrawable circle=new GradientDrawable(GradientDrawable.Orientation.TL_BR,new int[]{item.accent,item.accent,item.track});
+            circle.setShape(GradientDrawable.OVAL);swatch.setBackground(circle);
+            tile.addView(swatch,new LinearLayout.LayoutParams(diameter,diameter));
+            TextView name=label(null,item.name,15,chosen?item.accent:Appearance.theme.ink,chosen);
+            name.setPadding(dp(sidebar?11:7),0,0,0);
+            tile.addView(name,new LinearLayout.LayoutParams(0,WRAP_CONTENT,1));
+            if(chosen)label(tile,"✓",16,item.accent,true);
+            tile.setOnClickListener(v->applyTheme(item));
+            LinearLayout.LayoutParams cell=new LinearLayout.LayoutParams(0,WRAP_CONTENT,1);
+            cell.setMargins(i%columns==0?0:dp(4),dp(5),i%columns==columns-1?0:dp(4),dp(5));
+            line.addView(tile,cell);
+        }
+    }
+    private void phoneTheme(){
+        LinearLayout box=layout(false);
+        box.setBackground(Appearance.shape(box,Appearance.theme.surface,Appearance.theme.edge,18));
+        box.setPadding(dp(14),dp(3),dp(14),dp(3));
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(MATCH_PARENT,WRAP_CONTENT);
+        lp.topMargin=dp(12);page.addView(box,lp);
+        LinearLayout top=row(box);
+        top.setGravity(Gravity.CENTER_VERTICAL);top.setMinimumHeight(dp(52));top.setFocusable(true);
+        Appearance.interactive(top,0,0,12);
+        TextView title=label(null,"主题色",16,Appearance.theme.ink,true);
+        top.addView(title,new LinearLayout.LayoutParams(0,WRAP_CONTENT,1));
+        View dot=new View(a);dot.setBackground(bg(accent(),9));
+        top.addView(dot,new LinearLayout.LayoutParams(dp(14),dp(14)));
+        TextView value=label(top,"",14,accent(),true);
+        LinearLayout list=layout(false);box.addView(list,new LinearLayout.LayoutParams(MATCH_PARENT,WRAP_CONTENT));
+        modes(list,false);
+        palette(list);
+        divider(list);
+        modes(list,true);
+        showExamples(list,false);
+        Runnable paint=()->{
+            list.setVisibility(paletteOpen?View.VISIBLE:View.GONE);
+            value.setText("  "+Appearance.theme.name+(paletteOpen?"   −":"   ＋"));
+            top.setContentDescription("主题色，"+Appearance.theme.name+(paletteOpen?"，收起":"，展开"));
+        };
+        paint.run();top.setOnClickListener(v->{paletteOpen=!paletteOpen;paint.run();});
+    }
+    private void showExamples(LinearLayout parent,boolean columns){
+        LinearLayout samples=layout(columns);
+        parent.addView(samples,new LinearLayout.LayoutParams(MATCH_PARENT,WRAP_CONTENT));
+        for(int i=0;i<2;i++){
+            boolean live=i==1;
+            String title=(live?"小窗":"卡片")+"背景透明度";
+            String key=live?ThemeColors.HUD_CLEAR:ThemeColors.CARD_CLEAR;
+            LinearLayout group=layout(false);
+            LinearLayout.LayoutParams lp=columns?new LinearLayout.LayoutParams(0,WRAP_CONTENT,live?1:1.15f):
+                    new LinearLayout.LayoutParams(MATCH_PARENT,WRAP_CONTENT);
+            if(live&&columns)lp.setMarginStart(dp(16));
+            lp.topMargin=dp(8);
+            samples.addView(group,lp);
+            LinearLayout heading=row(group);
+            heading.addView(label(null,title,14,Appearance.theme.ink,true),new LinearLayout.LayoutParams(0,WRAP_CONTENT,1));
+            int percent=Appearance.transparency(a,live);
+            TextView value=label(heading,percent+"%",14,accent(),true);
+            SeekBar slider=new SeekBar(a);
+            Appearance.tint(slider);slider.setMax(ThemeColors.MAX_CLEAR);slider.setProgress(percent);
+            slider.setContentDescription(title);
+            group.addView(slider,new LinearLayout.LayoutParams(MATCH_PARENT,dp(40)));
+            LayoutSample example=new LayoutSample(a,live);
+            examples[i]=example;
+            example.update(options);
+            group.addView(example,new LinearLayout.LayoutParams(MATCH_PARENT,dp(columns?(wide?338:280):live?116:300)));
+            slider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
+                public void onProgressChanged(SeekBar s,int clear,boolean user){
+                    if(!user)return;
+                    value.setText(clear+"%");
+                    prefs.edit().putInt(key,clear).apply();
+                    example.palette(Appearance.gameTheme(a),clear);
+                    HistoryLink.pushSettings();
+                }
+                public void onStartTrackingTouch(SeekBar s){}
+                public void onStopTrackingTouch(SeekBar s){}
+            });
+        }
+    }
+    private void themePage(){
+        if(wide){
+            LinearLayout columns=row(page);
+            LinearLayout left=layout(false),right=layout(false);
+            columns.addView(left,new LinearLayout.LayoutParams(0,WRAP_CONTENT,1));
+            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,WRAP_CONTENT,1.06f);
+            lp.setMarginStart(dp(16));columns.addView(right,lp);
+            LinearLayout choices=section(left,"当前使用  ·  "+Appearance.theme.name);
+            modes(choices,false);palette(choices);
+            LinearLayout game=section(left,"游戏内外观");
+            modes(game,true);
+            label(game,"跟随 App 时，浅色界面会搭配雾灰色卡片和小窗。透明度只改变背景。",13,Appearance.theme.secondary,false);
+            showExamples(section(right,"游戏内预览"),false);
+        }else{
+            LinearLayout choices=section("当前使用  ·  "+Appearance.theme.name);
+            modes(choices,false);palette(choices);
+            LinearLayout preview=section("游戏内预览");
+            modes(preview,true);
+            showExamples(preview,true);
+        }
     }
     private void general(){
         LinearLayout left=page;
+        if(!sidebar)phoneTheme();
         LinearLayout display=section("结算分析");
         Switch settlement=setting(display,"结算时显示成绩换算",prefs.getBoolean("result",true));
-        settlement.setOnCheckedChangeListener((v,on)->prefs.edit().putBoolean("result",on).apply());
-        LinearLayout playback=section(left,"App 帧率");
-        LinearLayout rates=row(playback);
-        TextView[] buttonsByRate=new TextView[ReplayFrames.TARGETS.length];
-        for(int i=0;i<buttonsByRate.length;i++){
-            int fps=ReplayFrames.TARGETS[i];
-            buttonsByRate[i]=action(rates,fps+" FPS",a.targetFps()==fps,v->{
-                a.setTargetFps(fps);
-                for(TextView button:buttonsByRate) Appearance.button(button,button==v);
-            });
+        settlement.setOnCheckedChangeListener((v,on)->{
+            prefs.edit().putBoolean("result",on).apply();HistoryLink.pushSettings();
+        });
+        LinearLayout playback=section(left,"显示偏好");
+        int[] limits=new int[ReplayFrames.TARGETS.length+1];
+        System.arraycopy(ReplayFrames.TARGETS,0,limits,1,limits.length-1);
+        String[] labels=new String[limits.length];labels[0]="无上限 · 跟随屏幕";
+        int current=0;
+        for(int i=1;i<limits.length;i++){
+            labels[i]=limits[i]+" FPS";
+            if(limits[i]==a.frameLimit())current=i;
         }
-        label(playback,"只影响 App 界面和回放预览。实际帧率取决于屏幕刷新率和系统省电设置。",13,MUTED,false);
-        label(left,"在本机查看示例谱，或打开 .mc / .osu 文件分析，无需启动游戏。",13,MUTED,false);
+        choice(playback,"App 帧率",labels,current,i->a.setTargetFps(limits[i]));
+        label(playback,"限制回放预览帧率，并为 App 请求合适的刷新率。实际帧率受屏幕和省电设置影响，不改变游戏帧率。",13,Appearance.theme.secondary,false);
+        LinearLayout tools=section(left,"本机工具");
+        action(row(tools),"免 Root 安装与迁移",false,v->a.startActivity(new Intent(a,InstallTools.class)));
+        action(row(tools),"数据与空间管理",false,v->a.startActivity(new Intent(a,InstallTools.class).putExtra("space",true)));
+        label(left,"在本机查看示例谱，或打开 .mc / .osu 文件分析，无需启动游戏。",13,Appearance.theme.secondary,false);
         LinearLayout buttons=row(left);
         action(buttons,"打开谱面预览",false,v->a.startActivity(new Intent(a,Preview.class).putExtra("preview",true)));
-        action(buttons,"恢复默认设置",false,v->new AlertDialog.Builder(a)
+        action(buttons,"恢复默认设置",false,v->new Sheet.Builder(a)
                 .setTitle("恢复默认设置？")
-                .setMessage("将重置算法、计算线程、选段分析、识别开关、候选排序、卡片与小窗、App 帧率、OD 和长条尾判。\n\n保留谱面、历史成绩、回放文件和缓存。")
+                .setMessage("将重置算法、计算线程、选段分析、识别开关、候选排序、卡片与小窗、显示模式、主题色、背景透明度、App 帧率、OD 和长条尾判。\n\n保留谱面、历史成绩、回放文件和缓存。")
                 .setNegativeButton("取消",null)
                 .setPositiveButton("确认恢复",(dialog,which)->restoreDefaults()).show());
     }
@@ -431,17 +606,22 @@ final class Dashboard {
         // Write explicit window defaults so an already running game resets too.
         options=new Options(null,Options.DEFAULTS);
         prefs.edit().putString("order",options.order()).putInt("flags",options.flags).putBoolean("splitHud",true).putBoolean("splitRoom",true)
-            .putInt("cardX",12).putInt("cardY",500).putInt("cardScale",100)
-            .putInt("danX",990).putInt("danY",55).putInt("danScale",100)
+            .putInt("cardX",Options.LEFT).putInt("cardY",Options.CARD_Y).putInt("cardScale",100)
+            .putInt("danX",Options.LEFT).putInt("danY",Options.HUD_Y).putInt("danScale",100)
             .putInt("candidateModel",options.slots[0]).putBoolean("candidateByModel",false)
             .putBoolean("candidateDesc",false).putBoolean("result",true)
-            .putInt("od",80).putBoolean("tails",true).remove("appFps").remove("malodyAcc").apply();
+            .putInt("od",80).putBoolean("tails",true).remove("appFps").remove("malodyAcc").remove(ThemeColors.KEY).remove(ThemeColors.MODE)
+            .remove(ThemeColors.GAME_MODE).remove(ThemeColors.CARD_CLEAR).remove(ThemeColors.HUD_CLEAR).apply();
+        boolean rebuild=Appearance.theme.light;
+        Appearance.loadTheme(a);Appearance.tint(master);
         a.loadTargetFps();
         refreshJudge();
         HistoryLink.pushJudge(od,tails);
         difficultySource=null;
         master.setChecked(true);select(4);
-        toast("已恢复默认设置，切回游戏后同步");
+        HistoryLink.pushSettings();
+        if(rebuild)a.recreate();
+        toast("已恢复默认设置");
     }
     private void slots(LinearLayout row) {
         row.removeAllViews();
@@ -459,13 +639,13 @@ final class Dashboard {
                 android.app.Dialog dialog=new android.app.Dialog(a);
                 dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
                 LinearLayout sheet=layout(false);
-                sheet.setBackground(Appearance.shape(sheet,SURFACE,EDGE,22));
+                sheet.setBackground(Appearance.shape(sheet,Appearance.theme.surface,Appearance.theme.edge,22));
                 sheet.setPadding(dp(14),dp(12),dp(14),dp(10));
-                label(sheet,"第 "+(slot+1)+" 个常用算法"+(slot==0?"  ·  默认":""),18,WHITE,true);
+                label(sheet,"第 "+(slot+1)+" 个常用算法"+(slot==0?"  ·  默认":""),18,Appearance.theme.ink,true);
                 sheet.addView(scroller,new LinearLayout.LayoutParams(MATCH_PARENT,0,1));
-                TextView cancel=label(sheet,"取消",16,LILAC,true);
+                TextView cancel=label(sheet,"取消",16,accent(),true);
                 cancel.setMinHeight(dp(46));cancel.setGravity(Gravity.CENTER);
-                Appearance.interactive(cancel,0xff302a47,0,12);
+                Appearance.interactive(cancel,active(),0,12);
                 cancel.setOnClickListener(vv->dialog.dismiss());
                 dialog.setContentView(sheet);
                 dialog.getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(0));
@@ -473,9 +653,9 @@ final class Dashboard {
                     int id=Rating.PICKER[n];
                     LinearLayout option=layout(false);
                     option.setPadding(dp(10),dp(6),dp(10),dp(8));
-                    Appearance.interactive(option,selected==n?Appearance.ACTIVE:Appearance.SURFACE,selected==n?CYAN:Appearance.EDGE,12);
-                    label(option,Rating.MODELS[id]+(selected==n?"    ✓":""),16,CYAN,true);
-                    label(option,Rating.GUIDE[id],14,WHITE,false);
+                    Appearance.interactive(option,selected==n?Appearance.theme.active:Appearance.theme.surface,selected==n?accent():Appearance.theme.edge,12);
+                    label(option,Rating.MODELS[id]+(selected==n?"    ✓":""),16,accent(),true);
+                    label(option,Rating.GUIDE[id],14,Appearance.theme.ink,false);
                     option.setOnClickListener(view->{
                         options=options.withSlot(slot,id);SettingsReceiver.save(a,options);
                         dialog.dismiss();slots(row);
@@ -489,7 +669,7 @@ final class Dashboard {
             });
         }
     }
-    private TextView requestTime,readerState,matchTime;
+    private TextView requestTime,readerState,matchTime,moduleBuild;
     private long updated;
     private String gameVersion;
     private String checkTime(long time){
@@ -497,34 +677,79 @@ final class Dashboard {
     }
     private void refreshConnection(){
         if(requestTime==null) return;
+        int build=prefs.getInt("moduleBuild",0);
+        boolean known=!GameHosts.last(a).isEmpty();
+        moduleBuild.setText("分析模块    "+(!known||build<=0?"等待连接":build==GameHosts.BUILD?
+            "已同步":"待重启 · 完全退出再打开游戏即可同步。"));
+        moduleBuild.setTextColor(known && build!=GameHosts.BUILD?Appearance.theme.gold:Appearance.theme.ink);
         requestTime.setText("上次收到游戏设置请求    "+checkTime(prefs.getLong("request",0)));
         int state=prefs.getLong("readerTime",0)>=updated?prefs.getInt("readerStatus",0):0;
         String note=GameSupport.message(state);
-        if("未找到".equals(gameVersion)) note="未找到 Malody V";
-        else if(!options.has(Options.ENABLED)) note="分析卡片已关闭，请在「卡片设置」中开启";
+        if(GameHosts.last(a).isEmpty()) note="请先打开要联动的游戏";
+        else if("未找到".equals(gameVersion)) note="未找到 Malody V";
+        else if(!options.has(Options.ENABLED)) note="游戏联动已关闭，可点顶部开关恢复";
         readerState.setText(note);
         readerState.setTextColor(!"未找到".equals(gameVersion) && options.has(Options.ENABLED)
-            && (state==GameSupport.CONNECTED || state==GameSupport.MATCHED)?CYAN:Appearance.GOLD);
+            && (state==GameSupport.CONNECTED || state==GameSupport.MATCHED)?accent():Appearance.theme.gold);
         matchTime.setText("上次成功匹配谱面    "+checkTime(prefs.getLong("lastMatch",0)));
     }
     private void checks() {
         LinearLayout box=section("游戏连接");
+        String host=GameHosts.last(a);
+        label(box,"上次联动    "+GameHosts.label(a,host),16,accent(),true);
         try {
-            android.content.pm.PackageInfo game=a.getPackageManager().getPackageInfo("me.mugzone.emiria",0);
+            android.content.pm.PackageInfo game=a.getPackageManager().getPackageInfo(host.isEmpty()?GameHosts.ROOT:host,0);
             gameVersion=game.versionName;
             updated=Math.max(game.lastUpdateTime,a.getPackageManager().getPackageInfo(a.getPackageName(),0).lastUpdateTime);
         } catch(Exception e){gameVersion="未找到";updated=Long.MAX_VALUE;}
-        label(box,"Malody V    "+gameVersion,16,WHITE,true);
-        requestTime=label(box,"",14,WHITE,false);
-        label(box,"游戏切回前台时会请求设置。进入歌曲详情并选中难度后，下方才会记录匹配时间。",14,MUTED,false);
+        if(!host.isEmpty()) label(box,"Malody V    "+gameVersion,16,Appearance.theme.ink,true);
+        moduleBuild=label(box,"",14,Appearance.theme.ink,false);
+        if(GameHosts.portable(a,host)){
+            TextView loader=label(box,"联动加载器    正在核对…",15,accent(),true);
+            TextView manage=action(row(box),"管理加载器",false,v->a.startActivity(
+                new Intent(a,InstallTools.class).putExtra("upgrade",host)));
+            worker.execute(()->{
+                String version=GameHosts.loaderVersion(a,host);
+                a.runOnUiThread(()->{
+                    if(a.isDestroyed()||!loader.isAttachedToWindow())return;
+                    boolean current=GamePackage.LOADER_VERSION.equals(version);
+                    loader.setText("联动加载器    "+(version==null?"未识别，请检查游戏来源":version+
+                        (current?"  ·  已是最新，无需重装游戏":"  →  "+GamePackage.LOADER_VERSION+"  ·  可更新")));
+                    loader.setTextColor(current?accent():Appearance.theme.gold);
+                    if(version!=null&&!current)manage.setText("更新联动加载器");
+                });
+            });
+        }
+        requestTime=label(box,"",14,Appearance.theme.ink,false);
+        label(box,"设置自动同步。切回游戏时会再核对一次。选中具体难度后，下方会记录匹配时间。",14,Appearance.theme.secondary,false);
         divider(box);
-        label(box,"最近的选谱识别结果",16,WHITE,true);
-        readerState=label(box,"",15,CYAN,true);
-        matchTime=label(box,"",14,WHITE,false);
+        label(box,"最近的选谱识别结果",16,Appearance.theme.ink,true);
+        readerState=label(box,"",15,accent(),true);
+        matchTime=label(box,"",14,Appearance.theme.ink,false);
         refreshConnection();
-        label(box,"这里只显示游戏和模块更新后的记录。想核对当前难度，可在「卡片设置」中开启「显示谱面匹配和连接状态」。",14,MUTED,false);
+        label(box,"这里只显示游戏和模块更新后的记录。想核对当前难度，可在「卡片设置」中开启「显示谱面匹配和连接状态」。",14,Appearance.theme.secondary,false);
+        LinearLayout report=section("问题反馈");
+        label(report,"本机保留最近 40 条错误类型。报告包含版本、联动状态和部分设置，不含账号、谱名、文件路径或回放内容。预览后可自行保存，不自动发送。",14,Appearance.theme.secondary,false);
+        action(row(report),"预览诊断报告",false,v->a.previewReport());
+        action(row(report),"清空错误记录",false,v->new Sheet.Builder(a)
+            .setTitle("清空近期错误记录？").setMessage("保留联动状态、设置和已导出的报告。")
+            .setNegativeButton("取消",null).setPositiveButton("清空",(d,w)->{
+                Diagnostics.clear(a);Toast.makeText(a,"错误记录已清空",Toast.LENGTH_SHORT).show();
+            }).show());
         LinearLayout help=section("卡片怎么用");
-        label(help,"在 LSPosed 中只勾选 Malody V，安装或更新后重启游戏。\n\n卡片在主菜单自动收起，进入选谱时展开。点过「隐藏」后，双击游戏左上角即可恢复。\n\n拖动标题可以移动卡片。长按标题或收起后的小按钮，可以选谱、跟随游戏或刷新谱库。\n\n单份谱面上限 4 MiB，本地回放上限 16 MiB，不计音频和背景。超过 4 MiB 的回放需要游戏已保存本地文件。",14,MUTED,false);
+        label(help,"Root 版在 LSPosed 中只勾选 Malody V。免 Root 实验版直接打开即可。两版共用设置，成绩跟随最近一次连接的游戏。\n\n卡片在主菜单自动收起，进入选谱时展开。点过「隐藏」后，双击游戏左上角即可恢复。\n\n拖动标题可以移动卡片。长按标题或收起后的小按钮，可以选谱、跟随游戏或刷新谱库。\n\n单份谱面上限 4 MiB，本地回放上限 16 MiB，不计音频和背景。超过 4 MiB 的回放需要游戏已保存本地文件。",14,Appearance.theme.secondary,false);
+    }
+    private void sourceChanged(){
+        String host=GameHosts.last(a);
+        if(host.equals(review.host)) return;
+        review.host=host;
+        if(historyDialog!=null) historyDialog.dismiss();
+        if(screen!=null) screen.dismiss();
+        request++;scoring++;listToken++;offset=0;historyQuery="";
+        followLatest=true;manualB=false;replay=null;
+        closeInline();review.clear();detailA=new Review.Details();detailB=new Review.Details();
+        clearOutput();
+        if(tab==1 || tab==2) select(tab);
     }
     private final Review review;
     private Review.Details detailA=new Review.Details(),detailB=new Review.Details();
@@ -535,7 +760,7 @@ final class Dashboard {
     private CompletableFuture<LiveSections> difficultyTask;
     private int difficultyFlags;
     private ReplayScreen screen;
-    private AlertDialog comparisonDialog;
+    private Sheet comparisonDialog,historyDialog;
     private LinearLayout reviewPanel,statPanel,compareRow,changesRow;
     private LinearLayout accBox;
     private Replay accCurrent;
@@ -555,12 +780,13 @@ final class Dashboard {
     }
     private void files() {
         LinearLayout box=section("历史成绩");
+        label(box,"成绩来源    "+GameHosts.label(a,GameHosts.last(a)),14,accent(),true);
         LinearLayout buttons=row(box);
         action(buttons,"全部成绩",true,v->browse(false,offset));
         action(buttons,"跟随最新",false,v->linked(null));
         action(buttons,"最近 5 局",false,v->browse(false,0,false,true));
         action(buttons,"回放缓存",false,v->browse(true,0));
-        slot=label(box,"",14,WHITE,true);
+        slot=label(box,"",14,Appearance.theme.ink,true);
         compareRow=row(box);
         LinearLayout local=row(box);
         action(local,"打开 .mrv",false,v->manual(false));
@@ -570,8 +796,8 @@ final class Dashboard {
             closeInline();review.clear();detailA=new Review.Details();detailB=new Review.Details();
             clearOutput();publish("已清空 App 内存缓存，游戏中的回放仍保留。");
         });
-        report=label(box,result,13,MUTED,false);
-        retryMatch=label(box,"重新匹配谱面",15,CYAN,true);
+        report=label(box,result,13,Appearance.theme.secondary,false);
+        retryMatch=label(box,"重新匹配谱面",15,accent(),true);
         retryMatch.setMinHeight(dp(44));
         retryMatch.setOnClickListener(v->{if(replay!=null) linked(replay);});
         retryMatch.setVisibility(replay==null?View.GONE:View.VISIBLE);
@@ -583,8 +809,8 @@ final class Dashboard {
         judgeSelector=new MalodySelector(a,null,index->{selectedJudge=index;score();});
         accBox.addView(judgeSelector);
         LinearLayout config=section("osu!mania 判定设置");
-        label(config,"按 osu!mania stable 的 ScoreV1 规则换算，仅供参考。游戏里的原成绩会保留。",13,MUTED,false);
-        TextView value=label(config,fmt("目标 OD  %.1f   ·   %s",od/10.,Rejudge.window(od)),15,CYAN,true);
+        label(config,"按 osu!mania stable 的 ScoreV1 规则换算，仅供参考。游戏里的原成绩会保留。",13,Appearance.theme.secondary,false);
+        TextView value=label(config,fmt("目标 OD  %.1f   ·   %s",od/10.,Rejudge.window(od)),15,accent(),true);
         SeekBar slider=new SeekBar(a);Appearance.tint(slider);slider.setMax(100);slider.setProgress(od);
         odSlider=slider;odValue=value;
         slider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
@@ -598,7 +824,7 @@ final class Dashboard {
         });
         config.addView(slider,new LinearLayout.LayoutParams(MATCH_PARENT,dp(44)));
         toggle(config,"长条尾判",0);
-        label(config,"开启后同时判定按下和松开，关闭后只看按下时机。两局对比使用相同的 OD 和长条设置，调整后同步到结算卡片。",13,MUTED,false);
+        label(config,"开启后同时判定按下和松开，关闭后只看按下时机。两局对比使用相同的 OD 和长条设置，调整后同步到结算卡片。",13,Appearance.theme.secondary,false);
         LinearLayout out=section("判定结果");
         java.util.function.Consumer<Boolean> display=useMalody->{
             malodyMode=useMalody;
@@ -609,12 +835,12 @@ final class Dashboard {
         malody.setOnClickListener(v->{if(!malodyMode){prefs.edit().putBoolean("malodyAcc",true).apply();display.accept(true);score();}});
         mania.setOnClickListener(v->{if(malodyMode){prefs.edit().putBoolean("malodyAcc",false).apply();display.accept(false);score();}});
         display.accept(prefs.getBoolean("malodyAcc",true));
-        summaryA=label(out,"",16,CYAN,true);
-        summaryB=label(out,"",16,Appearance.GOLD,true);
-        delta=label(out,"",14,WHITE,true);
-        description=label(out,"",13,MUTED,false);
+        summaryA=label(out,"",16,accent(),true);
+        summaryB=label(out,"",16,Appearance.theme.gold,true);
+        delta=label(out,"",14,Appearance.theme.ink,true);
+        description=label(out,"",13,Appearance.theme.secondary,false);
         reviewPanel=section("回放时间轴");
-        timelineMode=label(reviewPanel,"",14,CYAN,true);
+        timelineMode=label(reviewPanel,"",14,accent(),true);
         difficulty=new ReplayDifficulty(a);
         reviewPanel.addView(difficulty,new LinearLayout.LayoutParams(MATCH_PARENT,dp(30)));
         LinearLayout transport=row(reviewPanel);
@@ -628,7 +854,7 @@ final class Dashboard {
         });
         action(transport,"从头",false,v->{if(inline!=null) inline.go(inline.book.start,0);else focusNote(0);});
         action(transport,"全屏预览",false,v->fullscreen());
-        focus=label(reviewPanel,"",15,WHITE,true);
+        focus=label(reviewPanel,"",15,Appearance.theme.ink,true);
         detailText=noteDetails();
         referenceText=noteDetails();
         // Reserve the same height for taps and holds. Each replay has two
@@ -665,10 +891,10 @@ final class Dashboard {
         changesRow=row(reviewPanel);
         action(changesRow,"下一处进步",false,v->jumpChange(true));
         action(changesRow,"下一处退步",false,v->jumpChange(false));
-        label(reviewPanel,"长按「配乐」可手动选音乐。左侧数字表示相邻两组音符的间隔。亮线是正拍，细线细分到 16 分。黄线表示当前按下，粉线表示参照，断线表示松开。",13,MUTED,false);
+        label(reviewPanel,"长按「配乐」可手动选音乐。左侧数字表示相邻两组音符的间隔。亮线是正拍，细线细分到 16 分。黄线表示当前按下，粉线表示参照，断线表示松开。",13,Appearance.theme.secondary,false);
         statPanel=section("每列按键误差");
-        stats=label(statPanel,"",14,WHITE,false);
-        label(statPanel,"负数表示按早了，正数表示按晚了。平均误差只统计匹配到的按键，按游玩时的倍速换算。MISS 按最终判定统计。",13,MUTED,false);
+        stats=label(statPanel,"",14,Appearance.theme.ink,false);
+        label(statPanel,"负数表示按早了，正数表示按晚了。平均误差只统计匹配到的按键，按游玩时的倍速换算。MISS 按最终判定统计。",13,Appearance.theme.secondary,false);
         clearOutput();
         if(review.a!=null) score();
         if(followLatest) linked(null);
@@ -678,6 +904,7 @@ final class Dashboard {
         a.choose(REPLAY);
     }
     private void clearOutput() {
+        renderedA=renderedB=null;
         left=right=null;
         difficultySource=null;difficultyTask=null;
         if(tab!=1) return;
@@ -717,13 +944,14 @@ final class Dashboard {
         if(inline!=null) inline.pause();
         String filter=same?review.a.r.md5:null;
         LinearLayout box=layout(false);
-        box.setPadding(dp(14),dp(12),dp(14),dp(4));box.setBackgroundColor(Appearance.CANVAS);
-        TextView caption=label(box,cache?"回放缓存":"历史成绩",18,WHITE,true);
-        if(same) label(box,"选择同一难度的另一次游玩作参照，查看哪些键进步了、哪些键新增了 MISS。",14,MUTED,false);
+        box.setPadding(dp(14),dp(12),dp(14),dp(4));box.setBackgroundColor(Appearance.theme.canvas);
+        TextView caption=label(box,cache?"回放缓存":"历史成绩",18,Appearance.theme.ink,true);
+        if(same) label(box,"选择同一难度的另一次游玩作参照，查看哪些键进步了、哪些键新增了 MISS。",14,Appearance.theme.secondary,false);
         LinearLayout tools=row(box);
         EditText search=new EditText(a);
         search.setSingleLine(true);search.setTextSize(15);
-        search.setTextColor(WHITE);search.setHintTextColor(MUTED);
+        search.setBackground(Appearance.shape(search,Appearance.theme.inset,Appearance.theme.edge,12));search.setPadding(dp(12),0,dp(8),0);
+        search.setTextColor(Appearance.theme.ink);search.setHintTextColor(Appearance.theme.secondary);
         search.setHint("搜索曲名、难度、曲师");
         search.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(100)});
         search.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
@@ -735,7 +963,7 @@ final class Dashboard {
         if(latest) nav.setVisibility(View.GONE);
         ScrollView list=new ScrollView(a);LinearLayout rows=layout(false);list.addView(rows);
         box.addView(list,new LinearLayout.LayoutParams(MATCH_PARENT,0,1));
-        AlertDialog dialog=new AlertDialog.Builder(a).setView(box).setNegativeButton("关闭",null).create();
+        Sheet dialog=new Sheet.Builder(a).setView(box).setNegativeButton("关闭",null).create();
         dialog.show();
         dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE |
                 WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN);
@@ -748,7 +976,7 @@ final class Dashboard {
                 while(tools.getChildCount()>1) tools.removeViewAt(1);
                 action(tools,"清除",false,v->search.setText(""));
                 action(tools,new String[]{"最近 ▾","曲名 ↑","曲名 ↓"}[historyOrder],historyOrder!=0,v->{
-                    new AlertDialog.Builder(a).setTitle("成绩排序")
+                    new Sheet.Builder(a).setTitle("成绩排序")
                         .setSingleChoiceItems(new String[]{"最近成绩优先","曲名升序","曲名降序"},historyOrder,(d,i)->{
                             d.dismiss();historyOrder=i;offset=0;controls();show(inCache,0);
                         }).show();
@@ -775,12 +1003,12 @@ final class Dashboard {
                         recent.sort((u,v)->ReplayStore.titleOrder(u.c.title,v.c.title,sort,collator));
                     }
                     caption.setText("回放缓存   ·   "+recent.size()+" 条");
-                    if(recent.isEmpty()) label(rows,"没有符合条件的缓存记录",14,WHITE,false);
+                    if(recent.isEmpty()) label(rows,"没有符合条件的缓存记录",14,Appearance.theme.ink,false);
                     for(ReplayStore.Analysis item:recent) {
                         Replay r=item.r;
                         entry(null,item,r.id,item.c.title,item.c.version,r.scoreTime*1000L,r.score,r.acc,r.rate,"");
                     }
-                    label(rows,"缓存保留在内存中，最多 8 份。大文件会先淘汰较早的记录，保留当前和参照成绩。",14,MUTED,false);
+                    label(rows,"缓存保留在内存中，最多 8 份。大文件会先淘汰较早的记录，保留当前和参照成绩。",14,Appearance.theme.secondary,false);
                     return;
                 }
                 caption.setText(same?"正在查找同一谱面的记录…":
@@ -806,30 +1034,31 @@ final class Dashboard {
                                 (data.total>8?fmt("    第 %d / %d 页",1+start/8,(data.total+7)/8):""));
                             if(start>0) action(nav,"上一页",false,v->show(false,start-8));
                             if(start+8<data.total) action(nav,"下一页",false,v->show(false,start+8));
-                            if(!same && data.total==0) label(rows,"没有符合条件的成绩，试试缩短关键词。",15,WHITE,false);
+                            if(!same && data.total==0) label(rows,"没有符合条件的成绩，试试缩短关键词。",15,Appearance.theme.ink,false);
                             if(same && (data.total==0 || data.total==1 && data.rows.get(0).id.equals(review.a.r.id)))
-                                label(rows,"还没有其他同谱成绩。可以再打一局，或导入同一张谱的回放。",15,CYAN,false);
+                                label(rows,"还没有其他同谱成绩。可以再打一局，或导入同一张谱的回放。",15,accent(),false);
                             for(ReplayStore.Row r:data.rows) entry(r,null,r.id,r.title,r.difficulty,r.when,r.points,r.acc,r.rate,r.problem);
                         });
                     } catch(Exception e) {
                         a.runOnUiThread(()->{
                             if(token!=listToken || !dialog.isShowing()) return;
                             caption.setText("历史成绩");
-                            label(rows,reason(e)+"。可以切换到已缓存记录或手动导入文件。",15,MUTED,false);
+                            Diagnostics.error(a,Issue.Area.HISTORY,e);
+                            label(rows,reason(e)+"。可以切换到已缓存记录或手动导入文件。",15,Appearance.theme.secondary,false);
                         });
                     }
                 });
             }
             void entry(ReplayStore.Row row,ReplayStore.Analysis item,String id,String name,String diff,long when,int points,double acc,double rate,String error) {
                 boolean active=review.a!=null && id.equals(review.a.r.id),other=review.b!=null && id.equals(review.b.r.id);
-                LinearLayout card=layout(false);card.setBackground(bg(active?Appearance.ACTIVE:other?0xff45382c:Appearance.SURFACE,12));
+                LinearLayout card=layout(false);card.setBackground(bg(active?Appearance.theme.active:other?(Appearance.theme.light?0xffffedda:0xff45382c):Appearance.theme.surface,12));
                 card.setPadding(dp(12),dp(5),dp(12),dp(5));
                 LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(MATCH_PARENT,WRAP_CONTENT);
                 lp.topMargin=dp(8);rows.addView(card,lp);
-                label(card,(active?"当前   ":other?"参照   ":"")+(name.isEmpty()?"未匹配谱面":name)+(diff.isEmpty()?"":"  /  "+diff),15,WHITE,true);
+                label(card,(active?"当前   ":other?"参照   ":"")+(name.isEmpty()?"未匹配谱面":name)+(diff.isEmpty()?"":"  /  "+diff),15,Appearance.theme.ink,true);
                 label(card,date(when)+(id.isEmpty()?"":fmt("    %,d    %.4f%%    %.2f×",points,acc,rate))+
-                    (item==null && review.contains(id)?"   ·   已缓存":""),13,MUTED,false);
-                if(!error.isEmpty()){label(card,error,13,Appearance.GOLD,false);return;}
+                    (item==null && review.contains(id)?"   ·   已缓存":""),13,Appearance.theme.secondary,false);
+                if(!error.isEmpty()){label(card,error,13,Appearance.theme.gold,false);return;}
                 LinearLayout line=row(card);
                 if(!same || active) action(line,active?"当前成绩":"查看成绩",active,v->{dialog.dismiss();open(row,item,false);});
                 String hash=item!=null?item.r.md5:row.hash;
@@ -856,14 +1085,17 @@ final class Dashboard {
                 browser.show(browser.inCache,0);return true;
             });
         }
+        historyDialog=dialog;
         if(same) comparisonDialog=dialog;
         dialog.setOnDismissListener(d->{
+            if(historyDialog==dialog) historyDialog=null;
             if(comparisonDialog==dialog) comparisonDialog=null;
             listToken++;search.removeCallbacks(browser.refresh);
         });
         browser.show(cache,from);
     }
     private ReplayPlayback inline;
+    private ReplayStore.Analysis renderedA,renderedB;
     private TextView inlinePlay,inlineMusic;
     private void prepareInline() {
         if(inline!=null || left==null || review.a==null) return;
@@ -926,7 +1158,7 @@ final class Dashboard {
             } catch(Exception e) {
                 a.runOnUiThread(()->{
                     if(token==request && tab==1 && inline==paused && !a.isDestroyed())
-                        publish("暂时无法刷新最近成绩，已保留当前回放。");
+                        {Diagnostics.error(a,Issue.Area.HISTORY,e);publish("暂时无法刷新最近成绩，已保留当前回放。");}
                 });
             }
         });
@@ -973,6 +1205,7 @@ final class Dashboard {
                 a.runOnUiThread(()->{
                     if(id!=request || a.isDestroyed()) return;
                     android.util.Log.w("InsightCard","History request failed "+e.getClass().getSimpleName());
+                    Diagnostics.error(a,Issue.Area.MATCH,e);
                     publish(reason(e)+(manual!=null?"。请确认游戏里有原谱，再点「重新匹配谱面」。":"")+
                         (review.a==null?"":"  ·  保留上次分析"));
                 });
@@ -995,7 +1228,7 @@ final class Dashboard {
             publish(review.b!=null?"两局分别按游玩时的倍速换算。":
                 (automatic?"自动跟随最新一局。":"点「跟随最新」恢复自动跟随。")+"点「最近 5 局」可切换记录。");
             score();
-        } catch(Exception e){publish(reason(e));}
+        } catch(Exception e){Diagnostics.error(a,Issue.Area.MATCH,e);publish(reason(e));}
     }
     void read(int code,Uri uri) {
         if(code==ReplayPlayback.AUDIO){
@@ -1022,6 +1255,7 @@ final class Dashboard {
             } catch(Exception e) {
                 a.runOnUiThread(()->{
                     if(id==request && !a.isDestroyed()) {
+                        Diagnostics.error(a,Issue.Area.IMPORT,e);
                         String message=reason(e);
                         toast(message);publish(message+(review.a==null?"":"  ·  保留上次分析"));
                     }
@@ -1030,20 +1264,24 @@ final class Dashboard {
         });
     }
     private void score() {
-        closeInline();
         int token=++scoring,target=od;boolean useTail=tails;
         final ReplayStore.Analysis first=review.a,second=review.b;
         if(tab!=1 || first==null) return;
-        slotsInfo();summaryA.setText("正在换算成绩…");summaryB.setVisibility(View.GONE);
+        // Keep the scroll extent and playback clock intact until the new
+        // judgements are ready. Never retain another replay's timeline.
+        boolean same=left!=null && first==renderedA && second==renderedB;
+        if(!same){
+            closeInline();slotsInfo();summaryA.setText("正在换算成绩…");
+            summaryB.setVisibility(View.GONE);delta.setVisibility(View.GONE);description.setText("");
+            left=right=null;
+            reviewPanel.setVisibility(View.GONE);statPanel.setVisibility(View.GONE);
+        }
         if(accCurrent!=first.r) {
             accCurrent=first.r;
             selectedJudge=accCurrent.originalJudge();
         }
         judgeSelector.bind(selectedJudge);
         int mode=malodyMode?selectedJudge:-1;
-        delta.setVisibility(View.GONE);description.setText("");
-        left=right=null;
-        reviewPanel.setVisibility(View.GONE);statPanel.setVisibility(View.GONE);
         Review.Details aCache=detailA,bCache=detailB;
         worker.execute(()->{
             if(token!=scoring) return;
@@ -1059,7 +1297,9 @@ final class Dashboard {
             } catch(Exception e) {
                 a.runOnUiThread(()->{
                     if(token!=scoring || tab!=1 || a.isDestroyed()) return;
-                    summaryA.setText(reason(e));
+                    Diagnostics.error(a,Issue.Area.SCORE,e);
+                    if(same)toast("换算失败，保留上次结果。"+reason(e));
+                    else summaryA.setText(reason(e));
                 });
             }
         });
@@ -1083,14 +1323,15 @@ final class Dashboard {
         return s.toString().trim();
     }
     private TextView noteDetails() {
-        TextView t=label(reviewPanel,"",15,WHITE,true);
+        TextView t=label(reviewPanel,"",15,Appearance.theme.ink,true);
         t.setAutoSizeTextTypeUniformWithConfiguration(10,15,1,android.util.TypedValue.COMPLEX_UNIT_SP);
-        t.setBackground(bg(Appearance.INSET,8));
+        t.setBackground(bg(Appearance.theme.inset,8));
         t.setPadding(dp(10),dp(6),dp(10),dp(6));
         t.setLayoutParams(new LinearLayout.LayoutParams(MATCH_PARENT,WRAP_CONTENT));
         return t;
     }
     private void render(Rejudge.Detail x,Rejudge.Detail y,int target,boolean useTail) {
+        renderedA=review.a;renderedB=review.b;
         left=x;right=Review.aligned(review.a,review.b)?y:null;
         // Fixed dp/sp bounds prevent autosizing itself from moving the timeline.
         float sp=a.getResources().getDisplayMetrics().scaledDensity;
@@ -1136,7 +1377,11 @@ final class Dashboard {
         difficulty.bind(difficultyTask);
         timeline.bind(review.a.c,x,right,r.rate,right==null?1:review.b.r.rate);
         scrub.setMax(Math.max(1,x.notes[x.notes.length-1].h-x.notes[0].h));
-        focusNote(review.note);
+        if(inline!=null && inline.source==review.a){
+            inline.rejudge(x);
+            describeNote(inline.selected);
+            inline.update();
+        }else focusNote(review.note);
     }
     private static String malodyLine(String name,Replay r,int mode) {
         return fmt("%s    ACC %.4f%%    ·    %.2f×\n",name,r.malody.percent(mode),r.rate)+MalodySelector.counts(r,mode);

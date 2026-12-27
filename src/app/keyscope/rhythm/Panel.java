@@ -12,8 +12,7 @@ import java.util.*;
 import static android.view.ViewGroup.LayoutParams.*;
 
 final class Panel {
-    static final int WHITE=Appearance.INK, MUTED=Appearance.SECONDARY, CYAN=Appearance.MINT, BG=0xf9131d2a;
-    static final int[] COLORS={Appearance.GOLD,CYAN,0xffb8abfc,0xff84b7ed};
+    private int cardClear=ThemeColors.DEFAULT_CARD,hudClear=ThemeColors.DEFAULT_HUD;
     final HistoryLink history;
     final Activity a;
     final boolean game;
@@ -28,7 +27,7 @@ final class Panel {
     }
     boolean roomCard(){return options.roomCard();}
     final TextView sourceStatus;
-    AlertDialog picker;
+    Sheet picker;
     final FrameLayout root;
     final LinearLayout card,body;
     final TextView info,badge;
@@ -46,7 +45,10 @@ final class Panel {
     private volatile Options options=new Options(null,Options.DEFAULTS);
     private int model=options.slots[0];
     int configToken;
-    private boolean running;
+    private boolean running,foreground,sortChanged;
+    private long settingsStamp,resumedAt;
+    private final android.os.Handler retries=new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Runnable releaseIdle=()->{if(!this.closed && !foreground && running) stopSession();};
     private TextView menuCaption;
     double speed() {
         return game && !manualRate?(gameHundredths!=0?Math.abs(gameHundredths)/100.:1.):rate/100.;
@@ -66,7 +68,7 @@ final class Panel {
         cell(row,button(descending?"↓  降序":"↑  升序",v->library.reverse()),34);
         body.addView(row);
         modelRow(()->library.sortBy(true));
-        menuCaption=text("",11,MUTED,false);
+        menuCaption=text("",11,Appearance.theme.secondary,false);
         menuCaption.setHorizontallyScrolling(false);
         menuCaption.setAutoSizeTextTypeUniformWithConfiguration(8,11,1,android.util.TypedValue.COMPLEX_UNIT_SP);
         body.addView(menuCaption);
@@ -110,12 +112,14 @@ final class Panel {
         v.setTypeface(Typeface.create("sans-serif",bold?Typeface.BOLD:Typeface.NORMAL));
         v.setSingleLine();v.setEllipsize(TextUtils.TruncateAt.END);
         v.setPadding(0,dp(2),0,dp(2));
+        if(cardClear>15)Appearance.protectText(v,cardClear);
         return v;
     }
     TextView button(String title,View.OnClickListener click) {
-        TextView v=text(title,13,CYAN,true);
+        TextView v=text(title,13,Appearance.theme.accent,true);
         v.setGravity(Gravity.CENTER);
         v.setPadding(dp(8),0,dp(8),0);
+        v.setShadowLayer(0,0,0,0);
         Appearance.button(v,false); v.setOnClickListener(click);
         return v;
     }
@@ -152,16 +156,17 @@ final class Panel {
         root.setClipChildren(false);
         root.setClipToPadding(false);
         card=stack(false);card.setPadding(dp(13),dp(10),dp(13),dp(11));
-        GradientDrawable surface=Appearance.shape(card,BG,0xff3a5164,18);
+        if(!game)cardClear=Appearance.transparency(a,false);
+        GradientDrawable surface=Appearance.shape(card,Appearance.theme.background(false,cardClear),Appearance.theme.edge,18);
         card.setBackground(surface);card.setClickable(true);card.setElevation(dp(5));
         LinearLayout top=stack(true);
         top.addView(new Appearance.Mark(a),new LinearLayout.LayoutParams(dp(22),dp(22)));
-        TextView title=text("  谱面分析",14,WHITE,true);
+        TextView title=text("  谱面分析",14,Appearance.theme.ink,true);
         title.setGravity(Gravity.CENTER_VERTICAL);
         cardPlacement=new WindowPlacement(this,card,false);
         cardPlacement.bind(title,false,game?()->tools(title):null);
         top.addView(title,new LinearLayout.LayoutParams(0,dp(36),1));
-        TextView size=text("↘",13,CYAN,true);size.setGravity(Gravity.CENTER);
+        TextView size=text("↘",13,Appearance.theme.accent,true);size.setGravity(Gravity.CENTER);
         size.setContentDescription("拖动缩放卡片，50% 至 140%");
         cardPlacement.bind(size,true,null);
         top.addView(size,new LinearLayout.LayoutParams(dp(44),dp(36)));
@@ -178,7 +183,7 @@ final class Panel {
         });
         scroll.addView(body,new ScrollView.LayoutParams(MATCH_PARENT,WRAP_CONTENT));
         card.addView(scroll,new LinearLayout.LayoutParams(MATCH_PARENT,0,1));
-        info=text(game?"正在检查本地谱面":"本地预览  ·  无需启动游戏",11,MUTED,false);
+        info=text(game?"正在检查本地谱面":"本地预览  ·  无需启动游戏",11,Appearance.theme.secondary,false);
         card.addView(info);
         if(!game) {
             LinearLayout actions=stack(true);
@@ -186,11 +191,11 @@ final class Panel {
             cell(actions,button("示例谱面",v->((Preview)a).sample()),42);
             card.addView(actions);
         }
-        sourceStatus=text("正在连接游戏…",11,MUTED,false);
+        sourceStatus=text("正在连接游戏…",11,Appearance.theme.secondary,false);
         if(game) card.addView(sourceStatus);
         root.addView(card,new FrameLayout.LayoutParams(dp(310),dp(435)));
         badge=button("谱面分析",v->open());
-        badge.setTextColor(Appearance.INSET); Appearance.interactive(badge,CYAN,0,17);
+        badge.setTextColor(Appearance.theme.inset); Appearance.interactive(badge,Appearance.theme.accent,0,17);
         badge.setOnTouchListener(this::drag);
         root.addView(badge,new FrameLayout.LayoutParams(dp(80),dp(40)));
         hud=game?new LiveHud(this):null;
@@ -211,7 +216,7 @@ final class Panel {
     private int savedModel=-1;
     void restoreSort(android.os.Bundle b){
         savedModel=b.getInt("candidateModel",-1);
-        library.restoreSort(b.getBoolean("candidateByModel"),b.getBoolean("candidateDesc"));
+        sortChanged=library.restoreSort(b.getBoolean("candidateByModel"),b.getBoolean("candidateDesc"));
     }
     void saveSort(boolean byModel,boolean desc){
         android.os.Bundle b=new android.os.Bundle();
@@ -268,23 +273,75 @@ final class Panel {
     }
     void resume() {
         if(closed) return;
+        resumedAt=SystemClock.uptimeMillis();
+        root.removeCallbacks(releaseIdle);
+        boolean wake=running && !foreground;
+        foreground=true;
+        if(wake) {
+            library.resumeExisting();
+            live.resumeExisting();
+        }
+        refreshSettings();
+    }
+    void refreshSettings(){
+        if(!foreground || closed) return;
+        retries.removeCallbacksAndMessages(null);
         int token=++configToken;
         SettingsReceiver.request(this,token);
+        if(token!=configToken) return;
         // A cold or frozen companion process may not answer the first request.
         // Keep the window hidden until settings arrive or both retries time out.
-        for(int delay:new int[]{1200,3200}) root.postDelayed(()->{
+        for(int delay:new int[]{1200,3200}) retries.postDelayed(()->{
             if(!closed && token==configToken) SettingsReceiver.request(this,token);
         },delay);
-        root.postDelayed(()->configFallback(token),5500);
+        retries.postDelayed(()->configFallback(token),5500);
     }
     void receivedSettings(int token,android.os.Bundle data){
         if(closed || token!=configToken) return;
+        retries.removeCallbacksAndMessages(null);
         history.connect(data);
+        configToken++;
+        applySettings(data);
+    }
+    void pushedSettings(android.os.Bundle data){
+        if(!closed && foreground) applySettings(data);
+    }
+    private void applySettings(android.os.Bundle data){
+        long stamp=data.getLong("stamp",0);
+        if(stamp!=0 && stamp<=settingsStamp) return;
+        settingsStamp=stamp;
+        ThemeColors nextTheme=ThemeColors.overlay(data.getString(ThemeColors.KEY),ThemeColors.AUTO,data.getBoolean("softOverlay",false));
+        int nextCard=ThemeColors.transparency(data.getInt(ThemeColors.CARD_CLEAR,ThemeColors.DEFAULT_CARD));
+        int nextHud=ThemeColors.transparency(data.getInt(ThemeColors.HUD_CLEAR,ThemeColors.DEFAULT_HUD));
+        boolean repaint=Appearance.theme!=nextTheme;
+        if(repaint){
+            ThemeColors previous=Appearance.theme;
+            Appearance.theme=nextTheme;
+            Appearance.recolor(root,previous);
+            badge.setTextColor(nextTheme.inset);
+            Appearance.interactive(badge,nextTheme.accent,0,17);
+        }
+        if(repaint||nextCard!=cardClear){
+            cardClear=nextCard;
+            Appearance.protectText(card,cardClear);
+            card.setBackground(Appearance.shape(card,nextTheme.background(false,cardClear),nextTheme.edge,18));
+        }
+        if(hud!=null&&(repaint||nextHud!=hudClear)){
+            hudClear=nextHud;
+            hud.background(hudClear);
+        }
+        boolean priorResult=history.enabled();
+        history.settings(data);
         restoreLayout(data);
         restoreSort(data);
-        // Invalidate late results and pending retries for this resume.
-        configToken++;
         configure(configToken,new Options(data.getString("order"),data.getInt("flags",Options.DEFAULTS)));
+        if(running && activeScene==CardState.Scene.RESULT && priorResult!=history.enabled()){
+            if(history.enabled() && summaryItem==null){
+                history.scene(activeScene);
+                live.refreshResult();
+            }
+            renderMode();
+        }
     }
     void configFallback(int token) {
         if(closed || token!=configToken || running) return;
@@ -293,22 +350,26 @@ final class Panel {
     }
     void configure(int token,Options next) {
         if(closed || token!=configToken) return;
+        Options before=options;
+        int oldModel=model,changed=before.flags^next.flags;
+        boolean slots=!Arrays.equals(before.slots,next.slots);
         model=savedModel>=0 && savedModel<Rating.MODELS.length?savedModel:next.selected(options,model);
         savedModel=-1;
         options=next;
-        if(game) library.setThreads(next.threads());
+        if(game && (!running || before.threads()!=next.threads())) library.setThreads(next.threads());
         boolean enabled=next.has(Options.ENABLED);
         if(!enabled) hud.stop();
-        android.util.Log.i("InsightCard","Display settings "+next.order()+" flags "+next.flags);
+        android.util.Log.i("InsightCard","Display settings "+next.order()+" flags "+next.flags+
+            (resumedAt==0?" live":" after resume "+(SystemClock.uptimeMillis()-resumedAt)+" ms"));
+        resumedAt=0;
         root.setVisibility(enabled?View.VISIBLE:View.INVISIBLE);
         if(!enabled) {
-            if(running) pause();
-            configToken++;
+            if(running) stopSession();
             return;
         }
         sourceStatus.setVisibility(options.has(Options.DETAILS)?View.VISIBLE:View.GONE);
         info.setVisibility(options.has(Options.DETAILS) && info.length()>0?View.VISIBLE:View.GONE);
-        fit(false);
+        if(!running || (changed&Options.DETAILS)!=0) fit(false);
         if(!running) {
             running=true;
             live.resume();
@@ -316,8 +377,23 @@ final class Panel {
         } else if(activeScene==CardState.Scene.ROOM && state.masked()==options.roomCard()){
             onScene(activeScene);
             live.recheck();
-        } else if(state.playing()) updateHud();
-        else if(chart!=null && summaryItem==null) show(chart,label);
+        } else if(state.playing()) {
+            boolean replay=activeScene==CardState.Scene.REPLAY;
+            if(before.liveFlags()!=next.liveFlags() ||
+                before.hud(replay,state.multiplayer())!=next.hud(replay,state.multiplayer())) updateHud();
+        } else {
+            boolean analysis=oldModel!=model || (changed&(Options.NO_VIBRO|Options.WINDOW_LN))!=0;
+            boolean card=analysis || (changed&(Options.COMPARE|Options.PATTERNS|Options.NO_SV|
+                Options.LN_COMPOSITION|Options.PATTERN_SHARE))!=0;
+            if(summaryItem!=null){
+                if(card) refreshSummaryRating();
+            } else if(chart!=null) {
+                if(card || slots || (changed&(Options.GRAPH|Options.AUTHORS))!=0 ||
+                    (section!=null && ((changed&Options.SLICE)!=0 || before.liveFlags()!=next.liveFlags())))
+                    show(chart,label);
+            } else if(analysis || slots || sortChanged) library.updateMenu(analysis || sortChanged);
+        }
+        sortChanged=false;
     }
     private int lastReport;
     private void report(int code){
@@ -333,11 +409,11 @@ final class Panel {
             if(lastReport==0 || lastReport==GameSupport.NO_READER) report(GameSupport.CONNECTED);
             if(sceneWatch!=null) {sceneWatch.close();sceneWatch=null;}
             sourceStatus.setText("已连接游戏 · 等待选谱");
-            sourceStatus.setTextColor(CYAN);
+            sourceStatus.setTextColor(Appearance.theme.accent);
         } else {
             report(GameSupport.NO_READER);
             sourceStatus.setText("无法读取游戏场景 · "+reason);
-            sourceStatus.setTextColor(COLORS[0]);
+            sourceStatus.setTextColor(Appearance.theme.gold);
             File files=a.getExternalFilesDir(null);
             if(sceneWatch==null && files!=null) sceneWatch=new SceneWatch(this,files);
         }
@@ -349,9 +425,18 @@ final class Panel {
         }
     }
     void pause() {
-        odRequest++;
+        foreground=false;
         configToken++;
+        retries.removeCallbacksAndMessages(null);
         if(!running) return;
+        if(sceneWatch!=null){stopSession();return;}
+        live.pause();
+        library.suspend();
+        root.removeCallbacks(releaseIdle);
+        root.postDelayed(releaseIdle,60000);
+    }
+    private void stopSession(){
+        odRequest++;
         running=false;
         activeScene=CardState.Scene.OTHER;
         hud.stop();live.pause();history.pause();library.stop();
@@ -360,6 +445,8 @@ final class Panel {
     void close() {
         if(closed) return;
         closed=true;
+        root.removeCallbacks(releaseIdle);
+        retries.removeCallbacksAndMessages(null);
         ratingRequest++;
         ratings.shutdownNow();sections.shutdownNow();
         odRequest++;judges.shutdownNow();
@@ -407,7 +494,8 @@ final class Panel {
         corner=-1000;
         CardState.ViewMode mode=state.visible();
         badge.setVisibility(mode==CardState.ViewMode.BADGE?View.VISIBLE:View.GONE);
-        card.setVisibility(mode==CardState.ViewMode.CARD?View.VISIBLE:View.GONE);
+        boolean noResult=game && activeScene==CardState.Scene.RESULT && !history.enabled();
+        card.setVisibility(mode==CardState.ViewMode.CARD && !noResult?View.VISIBLE:View.GONE);
         root.invalidate();
     }
     void status(String s) {
@@ -420,6 +508,7 @@ final class Panel {
     private Runnable updateJudge;
     void syncJudge(int od,boolean tail){
         if(summaryItem==null || updateJudge==null) return;
+        if(resultSlider.getProgress()==od && resultTails.isChecked()==tail) return;
         syncing=true;resultSlider.setProgress(od);resultTails.setChecked(tail);syncing=false;
         updateJudge.run();
     }
@@ -428,9 +517,9 @@ final class Panel {
         double speed=item.r.rate;
         message(c.title.isEmpty()?"未命名谱面":c.title,"");
         summaryItem=item;chart=c;graph=null;section=null;wholeCurve=null;
-        body.addView(text((historical?"成绩回放":"本局成绩")+"   /   "+c.keys+"K   ·   "+c.version,12,CYAN,true));
+        body.addView(text((historical?"成绩回放":"本局成绩")+"   /   "+c.keys+"K   ·   "+c.version,12,Appearance.theme.accent,true));
         rating(c,speed);
-        TextView basics=text(fmt("BPM %s  ·  LN %.1f%%  ·  %d 音符",bpm(c,speed),100.*c.holds/c.notes,c.notes),12,WHITE,true);
+        TextView basics=text(fmt("BPM %s  ·  LN %.1f%%  ·  %d 音符",bpm(c,speed),100.*c.holds/c.notes,c.notes),12,Appearance.theme.ink,true);
         basics.setHorizontallyScrolling(false);
         basics.setAutoSizeTextTypeUniformWithConfiguration(dp(8),dp(12),1,android.util.TypedValue.COMPLEX_UNIT_PX);
         body.addView(basics,new LinearLayout.LayoutParams(MATCH_PARENT,dp(30)));
@@ -438,7 +527,7 @@ final class Panel {
         TextView malody=button("Malody ACC",null),osu=button("osu!mania",null);
         cell(modes,malody,34);cell(modes,osu,34);body.addView(modes);
         LinearLayout table=stack(false);
-        TextView accuracy=text("",17,Appearance.GOLD,true),bands=text("",12,WHITE,false);
+        TextView accuracy=text("",17,Appearance.theme.gold,true),bands=text("",12,Appearance.theme.ink,false);
         for(TextView t:new TextView[]{accuracy,bands}){
             t.setHorizontallyScrolling(false);
             t.setAutoSizeTextTypeUniformWithConfiguration(dp(8),dp(t==accuracy?17:13),1,android.util.TypedValue.COMPLEX_UNIT_PX);
@@ -464,22 +553,22 @@ final class Panel {
         malody.setOnClickListener(v->{malodyResult=true;display.run();});
         osu.setOnClickListener(v->{malodyResult=false;display.run();});
         LinearLayout controls=stack(true);
-        TextView target=text("",14,CYAN,true);
+        TextView target=text("",14,Appearance.theme.accent,true);
         target.setGravity(Gravity.CENTER_VERTICAL);
         target.setHorizontallyScrolling(false);
         target.setAutoSizeTextTypeUniformWithConfiguration(dp(9),dp(14),1,android.util.TypedValue.COMPLEX_UNIT_PX);
         controls.addView(target,new LinearLayout.LayoutParams(0,dp(36),1));
         CompoundButton tail=new CardControls.Toggle(this);
-        tail.setText("长条尾判");tail.setTextSize(13);tail.setTextColor(WHITE);tail.setChecked(tails);
+        tail.setText("长条尾判");tail.setTextSize(13);tail.setTextColor(Appearance.theme.ink);tail.setChecked(tails);
         controls.addView(tail,new LinearLayout.LayoutParams(WRAP_CONTENT,dp(36)));
         odPanel.addView(controls);
         SeekBar slider=new CardControls.Slider(this);slider.setMax(100);slider.setProgress(od);
         slider.setContentDescription("目标 OD，0 至 10");
         odPanel.addView(slider,new LinearLayout.LayoutParams(MATCH_PARENT,dp(38)));
-        TextView score=text("",18,Appearance.GOLD,true),counts=text("",12,WHITE,false);
+        TextView score=text("",18,Appearance.theme.gold,true),counts=text("",12,Appearance.theme.ink,false);
         counts.setSingleLine(false);counts.setLines(2);
         odPanel.addView(score);odPanel.addView(counts);
-        odPanel.addView(text("ScoreV1 换算 · 仅供参考"+(item.r.transformed()?" · 变换未核对":""),11,MUTED,false));
+        odPanel.addView(text("ScoreV1 换算 · 仅供参考"+(item.r.transformed()?" · 变换未核对":""),11,Appearance.theme.secondary,false));
         display.run();
         class Control implements SeekBar.OnSeekBarChangeListener {
             void render(Rejudge result) {
@@ -530,7 +619,7 @@ final class Panel {
         option.setSingleLine(false);
         option.setMaxLines(3);option.setTextSize(12);
         option.setLineSpacing(dp(3),1);option.setPadding(dp(12),0,dp(12),0);
-        Appearance.interactive(option,Appearance.INSET,0xff35495f,11);
+        Appearance.interactive(option,Appearance.theme.inset,Appearance.theme.edge,11);
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(MATCH_PARENT,dp(66));
         lp.topMargin=dp(5);
         body.addView(option,lp);requestFit();
@@ -543,14 +632,26 @@ final class Panel {
         chart=null;
         body.removeAllViews();
         requestFit();scroll.scrollTo(0,0);
-        body.addView(text(title,18,WHITE,true));
+        body.addView(text(title,18,Appearance.theme.ink,true));
         if(!s.isEmpty()) {
-            TextView t=text(s,14,MUTED,false);t.setSingleLine(false);t.setMaxLines(5);body.addView(t);
+            TextView t=text(s,14,Appearance.theme.secondary,false);t.setSingleLine(false);t.setMaxLines(5);body.addView(t);
         }
     }
     void backButton() {
         if(game && library.hasGroup())
             body.addView(button("‹  返回难度列表",v->library.back()),new LinearLayout.LayoutParams(MATCH_PARENT,dp(33)));
+    }
+    private View ratingBox;
+    private void refreshSummaryRating(){
+        int index=body.indexOfChild(ratingBox);
+        if(index<0) return;
+        body.removeView(ratingBox);
+        body.removeView(patternBox);
+        rating(summaryItem.c,summaryItem.r.rate);
+        body.removeView(ratingBox);
+        body.addView(ratingBox,index);
+        if(options.has(Options.PATTERNS)) body.addView(patternBox);
+        requestFit();
     }
     private void rating(Chart c,double speed) {
         int token=++ratingRequest;
@@ -566,19 +667,20 @@ final class Panel {
         patternBox=groups;
         boolean compare=options.has(Options.COMPARE);
         String name=realtime?"跟随游玩小窗":Rating.MODELS[algorithm];
-        TextView score=text(name+"  ·  计算中…",16,WHITE,true);
-        TextView rank=text("",20,Appearance.GOLD,true),comparison=text("",12,CYAN,false);
+        TextView score=text(name+"  ·  计算中…",16,Appearance.theme.ink,true);
+        TextView rank=text("",20,Appearance.theme.gold,true),comparison=text("",12,Appearance.theme.accent,false);
         rank.setSingleLine(false);rank.setMaxLines(2);
         rank.setVisibility(View.GONE);comparison.setVisibility(View.GONE);
         LinearLayout resultBox=stack(false);
         resultBox.setPadding(dp(10),dp(4),dp(10),dp(4));
-        resultBox.setBackground(Appearance.shape(resultBox,Appearance.INSET,Appearance.EDGE,10));
+        resultBox.setBackground(Appearance.shape(resultBox,Appearance.theme.inset,Appearance.theme.edge,10));
         score.setAutoSizeTextTypeUniformWithConfiguration(10,16,1,android.util.TypedValue.COMPLEX_UNIT_SP);
         resultBox.addView(rank);resultBox.addView(score);resultBox.addView(comparison);
-        TextView features=text("",12,CYAN,true);
+        TextView features=text("",12,Appearance.theme.accent,true);
         features.setAutoSizeTextTypeUniformWithConfiguration(8,12,1,android.util.TypedValue.COMPLEX_UNIT_SP);
         features.setVisibility(View.GONE);
         resultBox.addView(features,new LinearLayout.LayoutParams(MATCH_PARENT,dp(23)));
+        ratingBox=resultBox;
         body.addView(resultBox);
         if(c.notes<4 || c.keys>10) {
             score.setText(name+(c.notes<4?"  ·  音符不足":"  ·  超出计算范围"));
@@ -589,7 +691,7 @@ final class Panel {
             if(game && whole==c && (!(patterns||sv) || !result.patterns.isEmpty()) && (settings.hud(false,state.multiplayer())||settings.hud(true))){
                 // Let browsing settle. Never queue every chart from the candidate list.
                 root.postDelayed(()->{
-                    if(closed || !running || token!=ratingRequest || state.playing()) return;
+                    if(closed || !running || !foreground || token!=ratingRequest || state.playing()) return;
                     sections.execute(()->{
                         if(token!=ratingRequest) return;
                         try {Analyser.live(whole,speed,settings.liveFlags());}
@@ -626,7 +728,7 @@ final class Panel {
                 String estimator=realtime?"预估段位":result.model;
                 SpannableString value=new SpannableString(estimator+"   "+result.rank);
                 value.setSpan(new android.text.style.RelativeSizeSpan(estimator.length()>12?.58f:.7f),0,estimator.length(),Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                value.setSpan(new android.text.style.ForegroundColorSpan(MUTED),0,estimator.length(),Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                value.setSpan(new android.text.style.ForegroundColorSpan(Appearance.theme.secondary),0,estimator.length(),Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                 rank.setText(value);
                 rank.setVisibility(View.VISIBLE);
             }
@@ -767,7 +869,7 @@ final class Panel {
         boolean realtime=section!=null && !options.has(Options.SLICE);
         LinearLayout song=stack(true);
         String title=c.title.isEmpty()?"未命名谱面":c.title;
-        TextView songTitle=text(title,18,WHITE,true);
+        TextView songTitle=text(title,18,Appearance.theme.ink,true);
         songTitle.setSingleLine(false);songTitle.setMaxLines(2);
         song.addView(songTitle,new LinearLayout.LayoutParams(0,WRAP_CONTENT,1));
         if(game && library.hasGroup()){
@@ -776,13 +878,13 @@ final class Panel {
             song.addView(back,new LinearLayout.LayoutParams(dp(72),dp(30)));
         }
         body.addView(song);
-        String mode=section==null?source:realtime?"跟随游玩小窗":"把选段当作新谱";
-        TextView version=text(c.keys+"K   ·   "+c.version+"   ·   "+mode,12,CYAN,true);
+        String mode=section==null?source:realtime?"跟随游玩小窗":"把选段当成新谱";
+        TextView version=text(c.keys+"K   ·   "+c.version+"   ·   "+mode,12,Appearance.theme.accent,true);
         version.setSingleLine(false);version.setMaxLines(2);body.addView(version);
         if(options.has(Options.AUTHORS)){
             String author=c.artist.isEmpty()?"":"曲师 "+c.artist;
             if(!c.creator.isEmpty()) author+=(author.isEmpty()?"":"   ·   ")+"谱师 "+c.creator;
-            if(!author.isEmpty()) body.addView(text(author,12,MUTED,false));
+            if(!author.isEmpty()) body.addView(text(author,12,Appearance.theme.secondary,false));
         }
         if(!realtime) modelRow(()->{if(game) library.rememberSort();show(full,source);});
         rating(c,speed);
@@ -796,9 +898,9 @@ final class Panel {
         graph=null;
         if(options.has(Options.GRAPH)){
             LinearLayout graphTitle=stack(true);
-            TextView caption=text("",11,CYAN,true);
+            TextView caption=text("",11,Appearance.theme.accent,true);
             graphTitle.addView(caption,new LinearLayout.LayoutParams(0,WRAP_CONTENT,1));
-            if(section==null) graphTitle.addView(text(totals,11,MUTED,false));
+            if(section==null) graphTitle.addView(text(totals,11,Appearance.theme.secondary,false));
             body.addView(graphTitle);
             graph=new DifficultyGraph(this,full,caption,(l,r)->region(full,l,r),
                     section==null?0:from,section==null?0:to,speed);
@@ -806,14 +908,14 @@ final class Panel {
             if(curveSpeed==speed && wholeCurve!=null) graph.update(wholeCurve);
             else if(c.notes<4 || c.keys>10) graph.update(null);
         }
-        if(graph==null || section!=null) body.addView(text(totals,11,MUTED,false));
+        if(graph==null || section!=null) body.addView(text(totals,11,Appearance.theme.secondary,false));
         if(options.has(Options.PATTERNS)) body.addView(patternBox);
         addSpeed(full,source);
         requestFit();
     }
     private void metric(LinearLayout strip,String title,String value){
         LinearLayout item=stack(false);
-        TextView amount=text(value,14,WHITE,true),name=text(title,10,MUTED,false);
+        TextView amount=text(value,14,Appearance.theme.ink,true),name=text(title,10,Appearance.theme.secondary,false);
         amount.setGravity(Gravity.CENTER);name.setGravity(Gravity.CENTER);
         amount.setAutoSizeTextTypeUniformWithConfiguration(9,14,1,android.util.TypedValue.COMPLEX_UNIT_SP);
         item.addView(amount,new LinearLayout.LayoutParams(MATCH_PARENT,dp(22)));
@@ -822,11 +924,11 @@ final class Panel {
     }
     private void addSpeed(Chart c,String source) {
         LinearLayout header=stack(true);
-        TextView current=text(fmt("%.2f×",speed()),15,CYAN,true);
+        TextView current=text(fmt("%.2f×",speed()),15,Appearance.theme.accent,true);
         if(game) {
             CompoundButton follow=new CardControls.Toggle(this);
             follow.setText(!manualRate && gameHundredths==0?"跟随游戏 · 等待倍速":!manualRate && gameHundredths<0?"跟随 Turbo":"跟随游戏");
-            follow.setTextColor(WHITE);follow.setTextSize(13);
+            follow.setTextColor(Appearance.theme.ink);follow.setTextSize(13);
             follow.setChecked(!manualRate);
             follow.setOnCheckedChangeListener((v,on)->{
                 if(c!=chart || closed) return;
@@ -834,7 +936,7 @@ final class Panel {
                 manualRate=!on;show(c,source);
             });
             header.addView(follow,new LinearLayout.LayoutParams(0,dp(36),1));
-        } else header.addView(text("分析倍率",13,WHITE,true),new LinearLayout.LayoutParams(0,dp(36),1));
+        } else header.addView(text("分析倍率",13,Appearance.theme.ink,true),new LinearLayout.LayoutParams(0,dp(36),1));
         current.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
         header.addView(current,new LinearLayout.LayoutParams(dp(76),dp(36)));
         body.addView(header);
@@ -865,9 +967,9 @@ final class Panel {
         if(report.isEmpty()) return;
         String[] lines=report.split("\n");
         LinearLayout headline=stack(true);
-        headline.addView(text(lines[0],12,CYAN,true),new LinearLayout.LayoutParams(0,WRAP_CONTENT,1));
+        headline.addView(text(lines[0],12,Appearance.theme.accent,true),new LinearLayout.LayoutParams(0,WRAP_CONTENT,1));
         boolean share=options.has(Options.PATTERN_SHARE);
-        if(lines.length>1) headline.addView(text(share?"所示键型合计 100%":"最多的键型记为 100%",10,MUTED,false));
+        if(lines.length>1) headline.addView(text(share?"所示键型合计 100%":"最多的键型记为 100%",10,Appearance.theme.secondary,false));
         box.addView(headline);
         int[] tenths=PatternShare.values(lines,share);
         for(int i=1;i<lines.length;i++) {
@@ -875,13 +977,13 @@ final class Panel {
             if(divider<0) continue;
             float amount=tenths[i-1]/1000f;
             LinearLayout row=stack(true);
-            row.addView(text(lines[i].substring(0,divider),11,WHITE,false),new LinearLayout.LayoutParams(0,dp(20),1));
+            row.addView(text(lines[i].substring(0,divider),11,Appearance.theme.ink,false),new LinearLayout.LayoutParams(0,dp(20),1));
             View bar=new View(a);
-            bar.setBackground(round(COLORS[(i-1)%COLORS.length],3));
-            FrameLayout track=new FrameLayout(a);track.setBackground(round(Appearance.CONTROL,3));
+            bar.setBackground(round(Appearance.theme.pattern(i-1),3));
+            FrameLayout track=new FrameLayout(a);track.setBackground(round(Appearance.theme.control,3));
             track.addView(bar,new FrameLayout.LayoutParams(Math.max(1,Math.round(dp(80)*amount)),MATCH_PARENT));
             row.addView(track,new LinearLayout.LayoutParams(dp(80),dp(5)));
-            TextView percent=text(fmt("%.1f%%",100*amount),11,WHITE,true);
+            TextView percent=text(fmt("%.1f%%",100*amount),11,Appearance.theme.ink,true);
             percent.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
             row.addView(percent,new LinearLayout.LayoutParams(dp(52),dp(20)));
             box.addView(row);
@@ -895,15 +997,8 @@ final class Panel {
         else if(id==3) library.refresh();
     }
     void tools(View anchor) {
-        PopupMenu popup=new PopupMenu(a,anchor);
-        popup.getMenu().add(0,1,0,"手动选谱");
-        popup.getMenu().add(0,2,1,"跟随游戏");
-        popup.getMenu().add(0,3,2,"刷新谱库");
-        popup.setOnMenuItemClickListener(item->{
-            tool(item.getItemId());
-            return true;
-        });
-        popup.show();
+        new Sheet.Builder(a).setTitle("选谱工具").setItems(
+            new String[]{"手动选谱","跟随游戏","刷新谱库"},(d,i)->tool(i+1)).show();
     }
     void pick() {
         if(closed || state.playing()) return;
@@ -914,12 +1009,20 @@ final class Panel {
         }
         LinearLayout content=stack(false);
         EditText query=new EditText(a);
+        query.setBackground(Appearance.shape(query,Appearance.theme.inset,Appearance.theme.edge,12));query.setTextColor(Appearance.theme.ink);query.setHintTextColor(Appearance.theme.secondary);
+        query.setPadding(dp(12),dp(10),dp(12),dp(10));
         query.setHint("按目录或文件名查找");query.setSingleLine();
         ListView list=new ListView(a);
         content.addView(query);content.addView(list,new LinearLayout.LayoutParams(MATCH_PARENT,Math.min(dp(380),root.getHeight()/2)));
-        AlertDialog dialog=new AlertDialog.Builder(a).setTitle("选择谱面 · 手动锁定").setView(content).setNegativeButton("取消",null).create();
+        Sheet dialog=new Sheet.Builder(a).setTitle("选择谱面 · 手动锁定").setView(content).setNegativeButton("取消",null).create();
         ArrayList<File> filtered=new ArrayList<>();
-        ArrayAdapter<String> rows=new ArrayAdapter<>(a,android.R.layout.simple_list_item_1);
+        ArrayAdapter<String> rows=new ArrayAdapter<String>(a,0){
+            public View getView(int i,View recycled,ViewGroup parent){
+                TextView row=recycled instanceof TextView?(TextView)recycled:new TextView(a);
+                row.setText(getItem(i));row.setTextColor(Appearance.theme.ink);row.setTextSize(14);
+                row.setPadding(dp(10),dp(13),dp(10),dp(13));return row;
+            }
+        };
         list.setAdapter(rows);
         list.setOnItemClickListener((p,v,i,id)->{dialog.dismiss();library.load(filtered.get(i),true);});
         query.addTextChangedListener(new TextWatcher() {

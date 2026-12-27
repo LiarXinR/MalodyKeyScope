@@ -28,13 +28,18 @@ try {
     & "$PSScriptRoot\native\build-analysis.ps1" -Ndk $Ndk
     Copy-Item -LiteralPath 'build/libanalysis.so' -Destination "$out/lib/arm64-v8a/libanalysis.so"
     Copy-Item -LiteralPath 'build/libmina.so' -Destination "$out/lib/arm64-v8a/libmina.so"
+    Invoke-BuildTool python @('-B','portable/deps.py',"$bt/lib/apksigner.jar","$out/deps.jar")
+    New-Item -ItemType Directory -Force -Path "$out/host","$out/hostdex","$out/gen/assets" | Out-Null
+    Invoke-BuildTool javac @('--release','11','-encoding','UTF-8','-cp',$platform,'-d',"$out/host",'portable/KeyScopeHost.java','portable/HostScene.java')
+    Invoke-BuildTool java @('-cp',"$bt/lib/d8.jar",'com.android.tools.r8.D8','--min-api','23','--lib',$platform,'--output',"$out/hostdex","$out/host/app/keyscope/host/KeyScopeHost.class","$out/host/app/keyscope/host/HostScene.class")
+    Copy-Item "$out/hostdex/classes.dex" "$out/gen/assets/host.bin"
     $sources=@(Get-ChildItem src -Recurse -Filter '*.java' | ForEach-Object FullName)
-    Invoke-BuildTool javac (@('--release','11','-encoding','UTF-8','-cp',"$platform;$api",'-d',"$out\classes")+$sources)
+    Invoke-BuildTool javac (@('--release','11','-encoding','UTF-8','-cp',"$platform;$api;$out/deps.jar",'-d',"$out\classes")+$sources)
     Invoke-BuildTool jar @('cf',"$out\app.jar",'-C',"$out\classes",'.')
-    Invoke-BuildTool java @('-cp',"$bt\lib\d8.jar",'com.android.tools.r8.D8','--min-api','28','--lib',$platform,'--classpath',$api,'--output',"$out\dex","$out\app.jar")
+    Invoke-BuildTool java @('-cp',"$bt\lib\d8.jar",'com.android.tools.r8.D8','--min-api','28','--lib',$platform,'--classpath',$api,'--output',"$out\dex","$out\app.jar","$out/deps.jar")
     Invoke-BuildTool "$bt\aapt2.exe" @('compile','--dir','res','-o',"$out\res.zip")
     Invoke-BuildTool "$bt\aapt2.exe" @('link','-o',"$out\raw.apk",'-I',$platform,'--manifest','AndroidManifest.xml','-A','assets',"$out\res.zip")
-    Invoke-BuildTool jar @('uf',"$out\raw.apk",'-C',"$out\dex",'classes.dex','-C','metadata','META-INF')
+    Invoke-BuildTool jar @('uf',"$out\raw.apk",'-C',"$out\dex",'classes.dex','-C',"$out/gen",'assets','-C','metadata','META-INF')
     Invoke-BuildTool jar @('u0f',"$out\raw.apk",'-C',$out,'lib/arm64-v8a/libinsightscene.so','-C',$out,'lib/arm64-v8a/libmina.so','-C',$out,'lib/arm64-v8a/libanalysis.so')
     Invoke-BuildTool "$bt\zipalign.exe" @('-f','-P','16','4',"$out\raw.apk","$out\aligned.apk")
     $signer="$bt\lib\apksigner.jar"

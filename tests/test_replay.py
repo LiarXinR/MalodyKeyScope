@@ -2,7 +2,7 @@
 from pathlib import Path
 import os,sys,struct,hashlib,subprocess
 root=Path(__file__).resolve().parents[1]
-sys.path.insert(0,os.environ.get('KEYSCOPE_PC_REFERENCE') or str(next(root.parent.glob('MalodyV*v2.8.10'))))
+sys.path.insert(0,str(next(root.parent.glob('MalodyV*v2.8.10'))))
 from malody_insight.od_result import analyze_replay
 def v(n):
     n&=(1<<64)-1
@@ -103,6 +103,16 @@ pause_case('new press after countdown release',normal[:4]+[(1300,touch),(900,dow
 pause_case('second pause',head+[(200,touch),(1061,touch),(400,up(0)),(1000,down(0))]+tail,normal,2)
 pause_case('drop LN',head+[(200,up(0)),(900,touch),(1070,touch)]+rest,
            head+[(1060,up(0))]+rest)
+pause_case('repeated taps in countdown',normal[:4]+[(1300,touch),(200,touch)]+
+           [(t,down(k),touch,up(k)) for t in range(220,1250,35) for k in range(4)]+
+           [(1300,touch)]+rest,normal)
+pause_case('touches while frozen',normal[:4]+[(1300,touch)]*12+[(500,touch),(1300,touch)]+rest,normal)
+pause_case('early scored head at resume',normal[:4]+[(1560,touch),(200,touch),
+           (1500,down(1),hit(1),field(41,1020))]+rest[1:],normal)
+pause_case('unmatched near-edge score',normal[:4]+[(1560,touch),(200,touch),
+           (1500,hit(1),field(41,1020))]+rest[1:])
+pause_case('wrong lane near-edge score',normal[:4]+[(1560,touch),(200,touch),
+           (1500,down(2),hit(1),field(41,1020))]+rest[1:])
 pause_case('score in rewind',head+[(200,field(41,1))]+tail)
 pause_case('judgement in rewind',head+[(200,hit(0,128))]+tail)
 pause_case('unfinished rewind',normal+[(1000,touch)])
@@ -111,4 +121,4 @@ for invalid in (raw[:-1],b'\x80'*11,raw.replace(frames[7],b'')):
     q.write_bytes(invalid)
     assert run().returncode!=0
 q.write_bytes(raw)
-print('PASS: Malody A-E / Pro boundaries and transport, large local replay, 60/120/144 FPS pacing, history, 8-entry LRU, same-chart comparison, audio clock, per-note timing, .mrv matching, pause touches and LN re-grips, 202 OD / tail results against PC, rejected malformed and missing records')
+print('PASS: Malody A-E / Pro boundaries and transport, large local replay, 30/60/90/120/144 FPS pacing, history, 8-entry LRU, same-chart comparison, audio clock, per-note timing, .mrv matching, pause touches and LN re-grips, 202 OD / tail results against PC, rejected malformed and missing records')

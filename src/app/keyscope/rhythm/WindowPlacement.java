@@ -21,15 +21,18 @@ final class WindowPlacement {
     WindowPlacement(Panel p,View window,boolean play){
         this.p=p;this.window=window;key=play?"dan":"card";
         min=.50f;max=play?1.65f:1.4f;
-        x=play?.99f:p.game?.012f:.5f;y=play?.055f:.5f;
+        x=play||p.game?Options.LEFT/1000f:.5f;
+        y=play||p.game?Options.defaultY(play)/1000f:.5f;
     }
     private float bound(float v){return Math.max(0,Math.min(1,v));}
     void restore(Bundle b) {
         int left=b.getInt(key+"X",-1),top=b.getInt(key+"Y",-1),size=b.getInt(key+"Scale",-1);
+        float oldX=x,oldY=y,oldScale=scale;
         if(left>=0) x=bound(left/1000f);
         if(top>=0) y=bound(top/1000f);
         if(size>=0) scale=Math.max(min,Math.min(max,size/100f));
-        fit(width,height);
+        if(scale!=oldScale) fit(width,height);
+        else if((x!=oldX || y!=oldY) && width>0 && height>0) position(-1,-1);
     }
     void fit(int w,int h){place(w,h,-1,-1);}
     private void place(int w,int h,float left,float top){

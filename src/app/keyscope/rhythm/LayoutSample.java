@@ -9,14 +9,23 @@ import java.util.Locale;
 final class LayoutSample extends View {
     private final boolean live;
     private final Paint pen=new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final int white=0xffedf0fa,muted=0xffaeb9ce,mint=0xff79e4cb,gold=0xffffcc89;
+    private ThemeColors overlay;
+    private int white,muted,mint,gold,background,halo;
+    void palette(ThemeColors colors,int transparency){
+        if(overlay!=colors)setBackground(Appearance.shape(this,live?0xff0b0d16:ThemeColors.from(colors.id).active,0,14));
+        overlay=colors;
+        halo=transparency>15?colors.halo(transparency):0;
+        white=colors.ink;muted=colors.secondary;mint=colors.accent;gold=colors.gold;
+        background=colors.background(live,transparency);
+        invalidate();
+    }
     private Options options;
     private final String[] types={"Stream","Tech","Speed","Jack"};
     private static final String[] DATA={"RC","Stream|100","Tech|83","Speed|45","Jack|16"};
     private int[] amounts;
     LayoutSample(Context context,boolean live){
         super(context);this.live=live;
-        setBackground(Appearance.shape(this,live?0xff0b0d16:0xff27263f,0,14));
+        palette(Appearance.gameTheme(context),Appearance.transparency(context,live));
         setContentDescription(live?"游玩小窗示例":"选谱卡片布局示例");
     }
     void update(Options o){
@@ -29,7 +38,9 @@ final class LayoutSample extends View {
     }
     private void text(Canvas c,String label,float x,float y,float size,int color,boolean bold){
         pen.setColor(color);pen.setTextSize(size);pen.setFakeBoldText(bold);
+        if(halo!=0)pen.setShadowLayer(2,0,0,halo);
         c.drawText(label,x,y,pen);
+        if(halo!=0)pen.clearShadowLayer();
     }
     @Override protected void onDraw(Canvas canvas){
         if(options==null) return;
@@ -42,7 +53,7 @@ final class LayoutSample extends View {
         canvas.save();
         canvas.translate((w-zoom*width)/2,(h-zoom*height)/2);
         canvas.scale(zoom,zoom);
-        rect(canvas,0,0,width,height,14,0xff101b2a);
+        rect(canvas,0,0,width,height,14,background);
         if(live){
             text(canvas,"当前段    1.00×                              ↘",13,22,13,mint,true);
             text(canvas,"RC   7.82 ★    Alpha mid",13,49,17,gold,true);
@@ -59,9 +70,9 @@ final class LayoutSample extends View {
         int top=72;
         if(has(Options.AUTHORS)){text(c,"曲师  Sample     ·     谱师  KeyScope",13,top+10,12,muted,false);top+=17;}
         for(int i=0;i<4;i++){
-            rect(c,13+i*75,top,70,22,6,i==0?mint:0xff27354c);
+            rect(c,13+i*75,top,70,22,6,i==0?mint:overlay.control);
             String s=i==3?"更多":Rating.MODELS[options.slots[i]];
-            text(c,s,19+i*75,top+15,s.length()>8?10:12,i==0?0xff102330:white,true);
+            text(c,s,19+i*75,top+15,s.length()>8?10:12,i==0?overlay.inset:white,true);
         }
         top+=45;
         text(c,Rating.MODELS[options.slots[0]],13,top,13,muted,true);
@@ -73,11 +84,11 @@ final class LayoutSample extends View {
         top+=21;
         text(c,"149 BPM       12.8 NPS       峰值 24       LN 0%",13,top,13,white,false);
         if(has(Options.GRAPH)){
-            text(c,"难度走势                                      2:12",13,top+18,12,mint,false);
+            text(c,"难度走势",13,top+18,12,mint,true);text(c,"2:12",279,top+18,12,muted,false);
             top+=65;
             for(int i=0;i<73;i++){
                 float bar=(float)(6+Math.abs(Math.sin(i*.18)*Math.cos(i*.7))*36);
-                rect(c,13+i*4,top-bar,3,bar,1,bar>37?gold:mint);
+                rect(c,13+i*4,top-bar,3,bar,1,bar>42*.9f?overlay.peak:mint);
             }
             top+=5;
         }
@@ -87,14 +98,14 @@ final class LayoutSample extends View {
             top+=20;
             for(int i=0;i<types.length;i++){
                 top+=16;text(c,types[i],13,top,12,white,false);
-                rect(c,120,top-8,124,5,2,0xff29394b);
-                rect(c,120,top-8,124*amounts[i]/1000f,5,2,Panel.COLORS[i]);
+                rect(c,120,top-8,124,5,2,overlay.bar);
+                rect(c,120,top-8,124*amounts[i]/1000f,5,2,overlay.pattern(i));
                 text(c,String.format(Locale.ROOT,"%.1f%%",amounts[i]/10.),256,top,12,white,true);
             }
         }
         top+=24;
         text(c,"跟随游戏",13,top,13,white,true);
-        rect(c,102,top-10,60,13,6,0xff23483f);rect(c,145,top-13,19,19,10,mint);
+        rect(c,102,top-10,60,13,6,overlay.track);rect(c,145,top-13,19,19,10,mint);
         text(c,"1.00×",258,top,13,mint,true);
         if(has(Options.DETAILS))text(c,"已连接游戏 · 已匹配谱面",13,top+17,12,muted,false);
     }

@@ -9,7 +9,7 @@ public class ReplayCheck {
             ReplayFrames.target(0,60)!=60 || ReplayFrames.target(60,144)!=60 ||
             ReplayFrames.target(120,144)!=120) throw new AssertionError("FPS preferences");
         ReplayFrames frames=new ReplayFrames();
-        for(int target:new int[]{60,120,144}){
+        for(int target:new int[]{30,60,90,120,144}){
             for(int screen:new int[]{60,90,120,144}){
                 frames.reset(target);
                 long origin=600_000_000_000L;
@@ -91,6 +91,16 @@ public class ReplayCheck {
         }
     }
     public static void main(String[] args) throws Exception {
+        if(args.length==3&&args[2].equals("real")){
+            Replay r=new Replay(Files.readAllBytes(Paths.get(args[0])));
+            Chart c=r.match(Files.readAllBytes(Paths.get(args[1])));
+            System.out.println("notes="+c.notes+" judged="+r.malody.count+" pauses="+r.pauses+" acc="+r.acc+" grade="+r.level+" pro="+r.pro);
+            for(int k=0;k<10;k++)System.out.print(r.malody.percent(k)+" ");
+            System.out.println();
+            for(Replay.Action a:r.actions)if(a.time>=17600&&a.time<=17900)
+                System.out.println(a.time+" lane="+a.lane+" "+a.down);
+            return;
+        }
         if(args.length==5 && args[2].equals("pause")) {checkPause(args);return;}
         if(args.length==3 && args[2].equals("countdown")) {
             Replay replay=new Replay(Files.readAllBytes(Paths.get(args[0])));
@@ -143,6 +153,14 @@ public class ReplayCheck {
         if(!java.util.Arrays.equals(ImportFile.read(Files.newInputStream(Paths.get(args[0])),true,-1),Files.readAllBytes(Paths.get(args[0]))))
             throw new AssertionError("replay import");
         Options o=new Options(null,Options.DEFAULTS);
+        if(!o.roomCard()||!o.hud(false)||!o.hud(false,true)||!o.hud(true)||!o.hud(true,true)
+            ||o.liveFlags()!=0||Options.LEFT!=12||Options.defaultY(true)!=500||Options.defaultY(false)!=945)
+            throw new AssertionError("initial windows");
+        for(int flag:new int[]{Options.ENABLED,Options.AUTHORS,Options.GRAPH,Options.PATTERNS,Options.DETAILS,
+            Options.WINDOW_LN,Options.LN_COMPOSITION,Options.COMPARE,Options.SLICE})
+            if(!o.has(flag))throw new AssertionError("default card flag "+flag);
+        if(o.has(Options.PATTERN_SHARE)||o.has(Options.NO_SV)||o.has(Options.NO_VIBRO))
+            throw new AssertionError("default card switches");
         for(int mask=0;mask<4;mask++){
             int flags=Options.DEFAULTS|((mask&1)!=0?Options.DISABLE_LIVE_DAN:0)
                     |((mask&2)!=0?Options.DISABLE_REPLAY_DAN:0);
@@ -307,6 +325,15 @@ public class ReplayCheck {
             throw new AssertionError("page init");
         book.play(100);book.advance(2100);
         if(book.position!=2500 || book.column()!=1)throw new AssertionError("play rate");
+        ReplayPages switched=book.rejudge(new Rejudge.Detail(match.c,match.r,80,false,2),0);
+        if(!switched.playing||switched.position!=2500||switched.notes.malody!=2)
+            throw new AssertionError("switch during playback");
+        switched.advance(2500);
+        if(switched.position!=3000)throw new AssertionError("clock continuity");
+        switched.playing=false;
+        ReplayPages paused=switched.rejudge(detail,0);
+        if(paused.playing||paused.position!=3000||paused.notes!=detail)
+            throw new AssertionError("paused switch");
         book.seek(12500,3000);
         if(book.page()!=1 || book.column()!=0)throw new AssertionError("page boundary");
         book.advance(99000);

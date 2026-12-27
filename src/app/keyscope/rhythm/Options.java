@@ -21,7 +21,9 @@ final class Options {
         return new Options(order(),(flags&~THREAD_MASK)|(n<<THREAD_SHIFT));
     }
     int liveFlags(){return flags&(FIXED_WINDOW|NO_LIVE_VIBRO);}
-    static final int DEFAULTS=ENABLED|COMPARE|GRAPH|PATTERNS|AUTHORS|WINDOW_LN;
+    static final int DEFAULTS=ENABLED|COMPARE|GRAPH|PATTERNS|AUTHORS|DETAILS|WINDOW_LN|LN_COMPOSITION|SLICE;
+    static final int LEFT=12, CARD_Y=945, HUD_Y=500;
+    static int defaultY(boolean play){return play?HUD_Y:CARD_Y;}
     final int[] slots;
     final int flags;
     Options(String order,int flags) {

@@ -35,6 +35,10 @@ public final class SettingsReceiver extends BroadcastReceiver {
     static void publish(Panel panel,Bundle data) {
         if(!panel.game) return;
         if(panel.history.sendPreferences(data)) return;
+        if(GameHosts.localOnly(panel.a)){
+            applyChanges(panel.a,data);
+            return;
+        }
         if(android.os.Build.VERSION.SDK_INT>=34){
             android.app.BroadcastOptions opts=android.app.BroadcastOptions.makeBasic()
                 .setShareIdentityEnabled(true).setDeferralPolicy(android.app.BroadcastOptions.DEFERRAL_POLICY_NONE);
@@ -55,34 +59,48 @@ public final class SettingsReceiver extends BroadcastReceiver {
         if(read(c).slots[0]!=options.slots[0]) edit.putInt("candidateModel",options.slots[0]);
         edit.putString("order",options.order()).putInt("flags",options.flags)
             .putBoolean("splitHud",true).putBoolean("splitRoom",true).apply();
+        HistoryLink.pushSettings();
     }
     @Override public void onReceive(Context c,Intent i) {
         if((APP+".SAVE_DISPLAY").equals(i.getAction())){
-            if(android.os.Build.VERSION.SDK_INT>=34 && "me.mugzone.emiria".equals(getSentFromPackage())){
-                String[] packages=c.getPackageManager().getPackagesForUid(getSentFromUid());
-                if(packages!=null && java.util.Arrays.asList(packages).contains("me.mugzone.emiria"))
+            if(android.os.Build.VERSION.SDK_INT>=34){
+                String host=GameHosts.sender(c,getSentFromUid());
+                if(host!=null && host.equals(getSentFromPackage()) && host.equals(GameHosts.last(c)))
                     applyChanges(c,i.getExtras());
             }
             return;
         }
         if(!isOrderedBroadcast() || !ACTION.equals(i.getAction())) return;
+        Bundle out=snapshot(c);
+        out.putInt("uid",android.os.Process.myUid());
+        out.putBinder("history",HistoryLink.inbox(c));
+        setResult(Activity.RESULT_OK,null,out);
+    }
+    static Bundle snapshot(Context c){
         Options options=read(c);
         Bundle out=new Bundle();
+        out.putLong("stamp",android.os.SystemClock.elapsedRealtimeNanos());
+        ThemeColors overlay=Appearance.gameTheme(c);
+        out.putString(ThemeColors.KEY,overlay.id);
+        out.putBoolean("softOverlay",overlay.soft);
+        out.putInt(ThemeColors.CARD_CLEAR,Appearance.transparency(c,false));
+        out.putInt(ThemeColors.HUD_CLEAR,Appearance.transparency(c,true));
         out.putString("order",options.order());
         out.putInt("flags",options.flags);
         out.putBoolean("result",prefs(c).getBoolean("result",true));
         out.putInt("od",prefs(c).getInt("od",80));
         out.putBoolean("tails",prefs(c).getBoolean("tails",true));
         for(String key:LAYOUT) out.putInt(key,prefs(c).getInt(key,-1));
-        out.putInt("uid",android.os.Process.myUid());
-        out.putBinder("history",HistoryLink.inbox(c));
         out.putBoolean("candidateByModel",prefs(c).getBoolean("candidateByModel",false));
         out.putBoolean("candidateDesc",prefs(c).getBoolean("candidateDesc",false));
         out.putInt("candidateModel",prefs(c).getInt("candidateModel",options.slots[0]));
-        setResult(Activity.RESULT_OK,null,out);
-        prefs(c).edit().putLong("request",System.currentTimeMillis()).apply();
+        return out;
     }
     static void request(Panel panel,int token) {
+        if(GameHosts.localOnly(panel.a)){
+            panel.receivedSettings(token,snapshot(panel.a));
+            return;
+        }
         Intent i=new Intent(ACTION).setClassName(APP,APP+".SettingsReceiver")
             .addFlags(Intent.FLAG_RECEIVER_FOREGROUND);
         try {

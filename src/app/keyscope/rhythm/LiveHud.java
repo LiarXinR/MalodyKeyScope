@@ -17,20 +17,24 @@ final class LiveHud {
     private volatile Run run;
     private String lastMode="";
 
+    void background(int clear){
+        box.setBackground(Appearance.shape(box,Appearance.theme.background(true,clear),Appearance.theme.edge,12));
+        Appearance.protectText(box,clear);
+    }
     LiveHud(Panel panel){
         p=panel;
         box=p.stack(false);
         box.setPadding(p.dp(10),p.dp(4),p.dp(7),p.dp(6));
-        box.setBackground(Appearance.shape(box,0xef101a27,0xff36495c,12));
+        background(ThemeColors.DEFAULT_HUD);
         LinearLayout top=p.stack(true);
-        current=p.text("",13,CYAN,true);
+        current=p.text("",13,Appearance.theme.accent,true);
         top.addView(current,new LinearLayout.LayoutParams(0,p.dp(23),1));
-        TextView grip=p.text("↘",12,CYAN,true);grip.setGravity(Gravity.CENTER);
+        TextView grip=p.text("↘",12,Appearance.theme.accent,true);grip.setGravity(Gravity.CENTER);
         grip.setContentDescription("拖动缩放游玩小窗，50% 至 165%");
         top.addView(grip,new LinearLayout.LayoutParams(p.dp(39),p.dp(23)));
         box.addView(top);
-        rank=p.text("",18,Appearance.GOLD,true);
-        lnRank=p.text("",16,WHITE,true);
+        rank=p.text("",18,Appearance.theme.gold,true);
+        lnRank=p.text("",16,Appearance.theme.ink,true);
         for(TextView t:new TextView[]{current,rank,lnRank}){
             // Single-line TextView enables horizontal scrolling, defeating auto-size.
             t.setHorizontallyScrolling(false);

@@ -6,6 +6,7 @@ import java.io.IOException;
 /** Activity-owned LRU. A and B stay pinned while older unselected entries are evicted. */
 final class Review {
     static final int LIMIT=8;
+    String host="";
     private final LinkedHashMap<String,ReplayStore.Analysis> items=new LinkedHashMap<>(16,.75f,true);
     ReplayStore.Analysis a,b;
     int note;

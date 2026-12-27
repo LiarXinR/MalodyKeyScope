@@ -13,8 +13,8 @@ abstract class ReplayPlayback {
     static final int AUDIO=11;
     final Preview app;
     final ReplayStore.Analysis source;
-    final Rejudge.Detail notes;
-    final ReplayPages book;
+    Rejudge.Detail notes;
+    ReplayPages book;
     final ExecutorService worker;
     int selected;
     TextView play,music;
@@ -26,6 +26,11 @@ abstract class ReplayPlayback {
         book=new ReplayPages(notes,item.r.rate,index);
         audio=(AudioManager)app.getSystemService(android.content.Context.AUDIO_SERVICE);
         window=app.getWindow();
+    }
+    void rejudge(Rejudge.Detail next){
+        if(notes==next)return;
+        book=book.rejudge(next,selected);
+        notes=next;
     }
     void closePlayback(){
         if(closed) return;

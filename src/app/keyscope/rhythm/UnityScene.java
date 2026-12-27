@@ -3,6 +3,7 @@ package app.keyscope.rhythm;
 import android.app.Activity;
 import android.os.*;
 import android.util.Log;
+import app.keyscope.host.HostScene;
 import android.view.*;
 import java.lang.reflect.*;
 
@@ -16,7 +17,8 @@ final class UnityScene {
     private static native String readReplay(int source);
     private static native String readReplayClock();
     private volatile long nextSelection;
-    private int resultTries;
+    private volatile int resultTries;
+    void refreshResult(){resultTries=0;}
     private volatile int previousCapture;
     void recheck() {
         nextSelection=0;
@@ -28,13 +30,18 @@ final class UnityScene {
     }
     private final Handler ui=new Handler(Looper.getMainLooper());
     private final Panel panel;
+    private final boolean portable;
     private volatile int generation;
     private boolean disabled;
     private int attempts,previous=-1;
     private interface Dispatch { void post(Runnable action) throws Exception; }
     private Dispatch dispatch;
+    private View boundPlayer;
 
-    UnityScene(Panel panel) {this.panel=panel;}
+    UnityScene(Panel panel) {
+        this.panel=panel;
+        portable=GameHosts.PORTABLE.equals(panel.a.getApplication().getClass().getName());
+    }
     private static View player(View view) {
         if(view.getClass().getName().equals("com.unity3d.player.UnityPlayer")) return view;
         if(view instanceof ViewGroup) {
@@ -75,13 +82,21 @@ final class UnityScene {
         return null;
     }
     void resume() {
-        if(disabled) return;
+        // A previous fallback watcher may have been released in the background.
+        disabled=false;
         previousCapture=-1;
         previous=-1;
         nextSelection=0;
         int token=++generation;
         attempts=0;
-        ui.postDelayed(()->begin(token),900);
+        if(dispatch!=null) begin(token);
+        else ui.postDelayed(()->begin(token),900);
+    }
+    void resumeExisting() {
+        if(disabled || dispatch==null){resume();return;}
+        nextSelection=0;
+        attempts=0;
+        begin(++generation);
     }
     void pause() {
         generation++;
@@ -97,15 +112,20 @@ final class UnityScene {
         if(token!=generation) return;
         try {
             Activity a=panel.a;
-            String version=a.getPackageManager().getPackageInfo(a.getPackageName(),0).versionName;
             View view=player(a.getWindow().getDecorView());
+            if(dispatch!=null && view!=null && view==boundPlayer){
+                schedule(token,0);
+                return;
+            }
+            String version=a.getPackageManager().getPackageInfo(a.getPackageName(),0).versionName;
             dispatch=view==null?null:dispatcher(view);
             if(dispatch==null) {
                 if(++attempts<5) ui.postDelayed(()->begin(token),600);
                 else disable("UnityMain unavailable");
                 return;
             }
-            System.loadLibrary("insightscene");
+            if(!portable) System.loadLibrary("insightscene");
+            boundPlayer=view;
             Log.i(TAG,"Scene reader loaded for Malody "+version);
             schedule(token,0);
         } catch(Exception | LinkageError e) {disable(e.getClass().getSimpleName());}
@@ -122,22 +142,23 @@ final class UnityScene {
                         return;
                     }
                     try {
-                        int result=readScene();
+                        int result=portable?HostScene.readScene():readScene();
                         ui.post(()->accept(token,result));
                         boolean changed=previousCapture!=result;
                         if(changed) {previousCapture=result;resultTries=0;}
                         if(panel.showHud(result)){
                             try {
-                                String packet=result==6?readReplayClock():readSelectedPath(2);
+                                String packet=portable?(result==6?HostScene.readReplayClock():HostScene.readSelectedPath(2)):
+                                    (result==6?readReplayClock():readSelectedPath(2));
                                 ui.post(()->{if(token==generation && previous==result) panel.hud.sample(packet);});
                             } catch(LinkageError | RuntimeException ignored) {}
                         }
                         if((result==3 || result==6) && panel.history.enabled()) {
                             if(resultTries++<18) {
-                                String key=readSelectedPath(result);
+                                String key=portable?HostScene.readSelectedPath(result):readSelectedPath(result);
                                 if(key!=null && key.length()==54) {
                                     resultTries=18;
-                                    String payload=readReplay(result);
+                                    String payload=portable?HostScene.readReplay(result):readReplay(result);
                                     ui.post(()->{
                                         if(token==generation && previous==result)
                                             panel.history.capture(key,payload,result==6);
@@ -149,9 +170,9 @@ final class UnityScene {
                         else if(SystemClock.uptimeMillis()>=nextSelection) {
                             nextSelection=SystemClock.uptimeMillis()+(result==5?600:250);
                             try {
-                                String selected=readSelectedPath(result);
+                                String selected=portable?HostScene.readSelectedPath(result):readSelectedPath(result);
                                 boolean open=selected!=null && !selected.equals("\nclosed") && !selected.startsWith("\n!");
-                                int rate=open?readRate():0;
+                                int rate=open?(portable?HostScene.readRate():readRate()):0;
                                 if(selected!=null && selected.startsWith("\n!"))
                                     nextSelection=SystemClock.uptimeMillis()+3000;
                                 ui.post(()->{

@@ -2,7 +2,7 @@
 import ctypes,os,subprocess,tempfile,time
 from pathlib import Path
 root=Path(__file__).resolve().parents[1]
-bt=Path(os.environ['ANDROID_HOME'])/'build-tools/36.1.0'
+bt=Path(os.environ.get('ANDROID_HOME') or 'D:/cxdownload/SDK')/'build-tools/36.1.0'
 os.environ['PATH']=str(bt)+os.pathsep+os.environ['PATH']
 os.chdir(tempfile.mkdtemp(dir=root/'build'))
 def run(*cmd): subprocess.run(cmd,check=True)

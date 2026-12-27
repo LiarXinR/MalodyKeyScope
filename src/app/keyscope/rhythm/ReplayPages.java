@@ -23,6 +23,15 @@ final class ReplayPages {
         end=tail+500;
         position=selected==0?start:notes.notes[selected].h;
     }
+    ReplayPages rejudge(Rejudge.Detail detail,int selected){
+        if(detail.notes.length!=notes.notes.length)throw new IllegalArgumentException("回放音符数已变化");
+        ReplayPages next=new ReplayPages(detail,rate,selected);
+        next.columns=columns;next.span=span;
+        next.position=next.clamp(position);
+        next.baseTime=baseTime;next.basePosition=basePosition;
+        next.playing=playing;
+        return next;
+    }
     int firstVisible(int time) {
         int lo=0,hi=latest.length;
         while(lo<hi) {

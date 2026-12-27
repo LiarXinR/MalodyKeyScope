@@ -12,28 +12,72 @@ import java.util.concurrent.*;
  * opens its files. There is no remote file path parameter. */
 final class HistoryLink {
     private static Messenger receiver;
-    private static volatile Messenger game;
+    private static final class Link {
+        final String host;
+        final Messenger target;
+        Link(String host,Messenger target){this.host=host;this.target=target;}
+    }
+    private static volatile Link game;
     private static volatile Context client;
-    private static final String HOST="me.mugzone.emiria",CONNECT=SettingsReceiver.APP+".REPLAY_CONNECT";
+    private static final String CONNECT=SettingsReceiver.APP+".REPLAY_CONNECT";
     static void init(Context context){client=context.getApplicationContext();}
     static IBinder inbox(Context context) {
         Context app=context.getApplicationContext();
         if(receiver==null) receiver=new Messenger(new Handler(Looper.getMainLooper(),msg->{
-            String[] names=app.getPackageManager().getPackagesForUid(msg.sendingUid);
-            if(names!=null && Arrays.asList(names).contains(HOST)) {
-                if(msg.what==PREFS) SettingsReceiver.applyChanges(app,msg.getData());
-                else if(msg.replyTo!=null) game=msg.replyTo;
+            String host=GameHosts.sender(app,msg.sendingUid);
+            if(host==null) return true;
+            if(msg.what==PREFS && host.equals(GameHosts.last(app))) {
+                Bundle changes=msg.getData();
+                if(changes.containsKey("issueKind")){
+                    try{
+                        Issue kind=Issue.valueOf(changes.getString("issueKind",""));
+                        Diagnostics.record(app,changes.getBoolean("issueReplay")?Issue.Area.GAME_REPLAY:Issue.Area.GAME_RESULT,kind);
+                    }catch(IllegalArgumentException ignored){}
+                }else SettingsReceiver.applyChanges(app,changes);
+            } else if(msg.what==1 && msg.replyTo!=null) {
+                game=new Link(host,msg.replyTo);
+                SharedPreferences.Editor edit=SettingsReceiver.prefs(app).edit();
+                if(!host.equals(GameHosts.last(app)))
+                    edit.remove("readerStatus").remove("readerTime").remove("lastMatch");
+                edit.putString(GameHosts.KEY,host).putInt("moduleBuild",msg.arg1)
+                    .putLong("request",System.currentTimeMillis()).apply();
             }
             return true;
         }));
         return receiver.getBinder();
     }
-    private static final int LIST=11,OPEN=12,AUTO=13,MUSIC=10,PREFS=14;
+    private static final int LIST=11,OPEN=12,AUTO=13,MUSIC=10,PREFS=14,DISPLAY=15,STORAGE=16;
+    private static boolean queued;
+    // All callers are on the main thread. Coalesce slider events without delaying
+    // a continuous drag until the finger is lifted.
+    static void pushSettings(){
+        if(queued || client==null) return;
+        queued=true;
+        new Handler(Looper.getMainLooper()).postDelayed(()->{
+            queued=false;
+            Context app=client;
+            String host=GameHosts.last(app);
+            if(host.isEmpty()) return;
+            Link link=game;
+            if(link!=null && host.equals(link.host)){
+                Message update=Message.obtain(null,DISPLAY);
+                update.setData(SettingsReceiver.snapshot(app));
+                try {link.target.send(update);return;} catch(RemoteException ignored){}
+            }
+            // The App may have restarted while the game is still visible in split screen.
+            if(Build.VERSION.SDK_INT>=34) try {
+                Intent i=new Intent(CONNECT).setPackage(host).addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
+                    .putExtra("refreshDisplay",true);
+                app.sendBroadcast(i,null,BroadcastOptions.makeBasic().setShareIdentityEnabled(true)
+                    .setDeferralPolicy(BroadcastOptions.DEFERRAL_POLICY_NONE).toBundle());
+            } catch(RuntimeException ignored){}
+        },32);
+    }
     private Messenger appEndpoint;
     static void pushJudge(int od,boolean tails){
-        Messenger target=game;
-        if(target==null) return;
-        try {target.send(Message.obtain(null,PREFS,od,tails?1:0));}
+        Link link=game;
+        if(link==null) return;
+        try {link.target.send(Message.obtain(null,PREFS,od,tails?1:0));}
         catch(RemoteException ignored){}
     }
     boolean sendPreferences(Bundle data){
@@ -53,18 +97,20 @@ final class HistoryLink {
     // The game can be frozen while its binder is still alive. Ask the system to
     // deliver a user-initiated connection request before writing to the pipe.
     // The broadcast carries no path, hash, replay, or file descriptor.
-    private static Messenger connectForRead() throws IOException {
+    private static Link connectForRead() throws IOException {
         Context app=client;
-        if(Build.VERSION.SDK_INT>=34 && app!=null) {
+        String host=app==null?"":GameHosts.last(app);
+        if(host.isEmpty()) throw new IOException("请先打开要联动的 Malody V，再返回这里读取成绩");
+        if(Build.VERSION.SDK_INT>=34) {
             CountDownLatch ready=new CountDownLatch(1);
             Messenger ack=new Messenger(new Handler(Looper.getMainLooper(),m->{
-                String[] packages=app.getPackageManager().getPackagesForUid(m.sendingUid);
-                if(packages!=null && Arrays.asList(packages).contains(HOST) && m.replyTo!=null){
-                    game=m.replyTo;ready.countDown();
+                if(m.what==1 && m.replyTo!=null && host.equals(GameHosts.sender(app,m.sendingUid))
+                        && host.equals(GameHosts.last(app))){
+                    game=new Link(host,m.replyTo);ready.countDown();
                 }
                 return true;
             }));
-            Intent request=new Intent(CONNECT).setPackage(HOST).addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
+            Intent request=new Intent(CONNECT).setPackage(host).addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
                 .putExtra("reply",ack);
             try {
                 BroadcastOptions options=BroadcastOptions.makeBasic().setShareIdentityEnabled(true)
@@ -76,9 +122,10 @@ final class HistoryLink {
                 Thread.currentThread().interrupt();throw new IOException("读取已取消");
             } catch(SecurityException ex){throw new IOException("系统未允许回放联动");}
         }
-        Messenger target=game;
-        if(target==null || !target.getBinder().isBinderAlive()) throw new IOException("请先启动 Malody V，再切回本 App读取成绩");
-        return target;
+        Link link=game;
+        if(link==null || !host.equals(link.host) || !link.target.getBinder().isBinderAlive())
+            throw new IOException("请先打开 Malody V（"+GameHosts.label(app,host)+"），再切回 App 读取成绩");
+        return link;
     }
     static void music(String hash,OutputStream sink,java.util.function.BooleanSupplier cancelled) throws Exception {
         request(MUSIC,0,hash,in->{
@@ -95,6 +142,13 @@ final class HistoryLink {
             return null;
         });
     }
+    static long ratingBytes(boolean clear,String host)throws Exception{
+        if(client==null || host.isEmpty() || !host.equals(GameHosts.last(client)))throw new IOException("请先连接游戏");
+        return request(STORAGE,clear?1:0,host,in->{
+            String error=in.readUTF();if(!error.isEmpty())throw new IOException(error);
+            return in.readLong();
+        });
+    }
     static ReplayStore.Page page(int offset,String chart,String query,int order) throws Exception {
         return request(LIST,offset,chart,query,order,ReplayStore.Page::receive);
     }
@@ -108,7 +162,8 @@ final class HistoryLink {
         return request(kind,index,hash,"",0,reader);
     }
     private static <T> T request(int kind,int index,String hash,String query,int order,Reader<T> reader) throws Exception {
-        Messenger target=connectForRead();
+        Link link=connectForRead();
+        Messenger target=link.target;
         ParcelFileDescriptor[] pipe=ParcelFileDescriptor.createPipe();
         try(ParcelFileDescriptor.AutoCloseInputStream input=new ParcelFileDescriptor.AutoCloseInputStream(pipe[0])) {
             try(ParcelFileDescriptor writer=pipe[1]) {
@@ -122,7 +177,11 @@ final class HistoryLink {
             java.util.concurrent.atomic.AtomicBoolean expired=new java.util.concurrent.atomic.AtomicBoolean();
             Runnable stop=()->{expired.set(true);try {input.close();} catch(Exception ignored){}};
             timeout.postDelayed(stop,30000);
-            try {return reader.read(new DataInputStream(new BufferedInputStream(input)));}
+            try {
+                T value=reader.read(new DataInputStream(new BufferedInputStream(input)));
+                if(!link.host.equals(GameHosts.last(client))) throw new IOException("成绩来源已切换，请重新读取");
+                return value;
+            }
             catch(EOFException ex){throw new IOException("回放联动中断，更新后请重启游戏");}
             catch(IOException ex){
                 if(expired.get()) throw new IOException("在游戏里查找谱面超时，请重试");
@@ -139,6 +198,7 @@ final class HistoryLink {
         @Override public void onReceive(Context context,Intent intent){
             if(Build.VERSION.SDK_INT<34 || panel.closed || !CONNECT.equals(intent.getAction())) return;
             if(uid<0 || getSentFromUid()!=uid || !SettingsReceiver.APP.equals(getSentFromPackage())) return;
+            if(intent.getBooleanExtra("refreshDisplay",false)){panel.refreshSettings();return;}
             Messenger reply=intent.getParcelableExtra("reply",Messenger.class);
             if(reply==null) return;
             Message ack=Message.obtain(null,1);ack.replyTo=endpoint;
@@ -165,19 +225,26 @@ final class HistoryLink {
             } catch(RuntimeException ex){Log.w("InsightCard","History receiver unavailable");}
         }
     }
-    void connect(Bundle b) {
+    void settings(Bundle b) {
         showResult=b.getBoolean("result",true);
         tails=b.getBoolean("tails",true);od=b.getInt("od",80);
         panel.syncJudge(od,tails);
+    }
+    void connect(Bundle b) {
         uid=b.getInt("uid",-1);
         IBinder binder=b.getBinder("history");
+        appEndpoint=null;
         if(binder==null || uid<0) return;
-        Message msg=Message.obtain(null,1);msg.replyTo=endpoint;
+        Message msg=Message.obtain(null,1);msg.arg1=GameHosts.BUILD;msg.replyTo=endpoint;
         appEndpoint=new Messenger(binder);
-        try {appEndpoint.send(msg);}
+        try {appEndpoint.send(msg);Log.i("InsightCard","Companion connected: "+panel.a.getPackageName());}
         catch(RemoteException e){Log.w("InsightCard","History link unavailable");}
     }
     private boolean accept(Message msg) {
+        if(msg.what==DISPLAY && uid>=0 && msg.sendingUid==uid && !panel.closed) {
+            panel.pushedSettings(msg.getData());
+            return true;
+        }
         if(msg.what==PREFS && uid>=0 && msg.sendingUid==uid && !panel.closed){
             if(msg.arg1>=0 && msg.arg1<=100){
                 od=msg.arg1;tails=msg.arg2!=0;
@@ -187,13 +254,28 @@ final class HistoryLink {
         }
         if(!(msg.obj instanceof ParcelFileDescriptor)) return true;
         ParcelFileDescriptor pipe=(ParcelFileDescriptor)msg.obj;
-        if(uid<0 || msg.sendingUid!=uid || panel.closed || (msg.what!=AUTO && msg.what!=LIST && msg.what!=OPEN && msg.what!=MUSIC)) {
+        if(uid<0 || msg.sendingUid!=uid || panel.closed || (msg.what!=AUTO && msg.what!=LIST && msg.what!=OPEN && msg.what!=MUSIC && msg.what!=STORAGE)) {
             try {pipe.close();} catch(IOException ignored){}
             return true;
         }
         final String hash=msg.getData().getString("hash");
         final int kind=msg.what,index=msg.arg1,order=msg.arg2;
         final String query=msg.getData().getString("query","");
+        if(kind==STORAGE){
+            panel.library.history(()->{
+                try(DataOutputStream out=new DataOutputStream(new ParcelFileDescriptor.AutoCloseOutputStream(pipe))){
+                    if(playing || !panel.a.getPackageName().equals(hash)) {out.writeUTF("请在游戏主菜单操作");return;}
+                    File[] files=new File(panel.a.getCacheDir(),"keyscope-ratings").listFiles();
+                    long bytes=0;
+                    if(files!=null)for(File f:files){
+                        if(!f.isFile() || !f.getName().endsWith(".bin"))continue;
+                        long n=f.length();if(index==0 || f.delete()) bytes+=n;
+                    }
+                    out.writeUTF("");out.writeLong(bytes);
+                }catch(IOException ignored){}
+            });
+            return true;
+        }
         int ticket=++serial;
         ReplayStore store=panel.library.history();
         panel.library.history(()->{
@@ -305,7 +387,13 @@ final class HistoryLink {
                 ui.postDelayed(()->{
                     if(token!=settlement || panel.closed) return;
                     if(retry<3 && (store.inventory.isEmpty() || (!historical && payload==null))) attempt(token,retry+1);
-                    else panel.message(historical?"成绩回放":"本局成绩",reason(e));
+                    else{
+                        Bundle issue=new Bundle();
+                        issue.putString("issueKind",Issue.classify(e).name());
+                        issue.putBoolean("issueReplay",historical);
+                        sendPreferences(issue);
+                        panel.message(historical?"成绩回放":"本局成绩",reason(e));
+                    }
                 },600L*(retry+1));
             }
         });

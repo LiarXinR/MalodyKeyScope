@@ -39,6 +39,7 @@ final class Library {
     private volatile int generation;
     private volatile int request;
     private boolean stopped,scanning;
+    private boolean suspended,dirty,restartMenu;
     private boolean inBrowser;
     private volatile boolean room;
     private final ChartMatcher matcher=new ChartMatcher();
@@ -65,6 +66,7 @@ final class Library {
     private boolean scanAgain;
     private final Runnable scanChanges=()->{
         if(stopped) return;
+        if(suspended){dirty=true;return;}
         if(scanning) scanAgain=true;
         else scan();
     };
@@ -194,7 +196,10 @@ final class Library {
                             });
                             if(recent.contains(file)) {
                                 menu=null;
-                                if(selection.showingMenu) showMenu();
+                                if(selection.showingMenu) {
+                                    if(suspended) restartMenu=true;
+                                    else showMenu();
+                                }
                             }
                             if(file.equals(selection.confirmed) && !selection.showingMenu && !selection.locked())
                                 selection.confirmed=null;
@@ -215,7 +220,7 @@ final class Library {
         watches.put(dir,observer);
     }
     private void opened(File file) {
-        if(!inBrowser || room || panel.state.playing()) return;
+        if(suspended || !inBrowser || room || panel.state.playing()) return;
         if(!selection.visible || !selection.acceptOpen(file)) {
             // A song may open its files just before the next Unity sample.
             // Keep a short fallback in case the new path cannot be resolved.
@@ -264,8 +269,28 @@ final class Library {
         leaveSelection();
     }
     void resume() {
+        suspended=dirty=restartMenu=false;
         leaveSelection();
         scan();
+    }
+    void suspend(){
+        suspended=true;
+        if(selection.showingMenu && (computing || menu==null)){
+            restartMenu=true;
+            request++;
+        }
+    }
+    void resumeExisting(){
+        suspended=false;
+        if(dirty){dirty=false;scheduleChanges();}
+        if(restartMenu && selection.showingMenu) showMenu();
+        restartMenu=false;
+    }
+    void updateMenu(boolean recalculate){
+        if(!selection.showingMenu) return;
+        if(suspended){restartMenu=true;return;}
+        if(recalculate || menu==null) showMenu();
+        else renderMenu();
     }
     private int roomRetries;
     private final Runnable retryRoom=()->{
@@ -348,8 +373,8 @@ final class Library {
         if(!changed && selection.confirmed!=null && !scanning) return;
         if(changed) missScans=0;
         currentPath=path;
-        if(paths==null) return;
-        File f=paths.resolveSelection(path);
+        // A new installation can create files/chart after the initial scan.
+        File f=paths==null?null:paths.resolveSelection(path);
         if(f==null) {
             diagnostic("unmatched path");
             if(changed && !selection.locked()){
@@ -461,7 +486,11 @@ final class Library {
             }});
         });
     }
-    void restoreSort(boolean byModel,boolean reverse){byStar=byModel;descending=reverse;}
+    boolean restoreSort(boolean byModel,boolean reverse){
+        boolean changed=byStar!=byModel || descending!=reverse;
+        byStar=byModel;descending=reverse;
+        return changed;
+    }
     void rememberSort(){panel.saveSort(byStar,descending);}
     void sortBy(boolean algorithm) {
         if(menu==null || !selection.showingMenu) return;
@@ -658,6 +687,7 @@ final class Library {
         return new ArrayList<>(all);
     }
     void stop() {
+        suspended=dirty=restartMenu=false;
         pickAfterScan=false;
         ui.removeCallbacks(scanChanges);
         scanAgain=false;missScans=0;nextMissScan=0;

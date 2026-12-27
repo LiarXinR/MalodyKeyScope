@@ -186,6 +186,39 @@ final class Replay {
         decode(c);
         return c;
     }
+    // Touch telemetry can continue after the last playable frame before pause.
+    // Accept an earlier live frame only when key-down, next chart head and
+    // score are all present. The original per-lane count check remains mandatory.
+    private boolean resumed(Fields frame,int time,Chart chart,int[][] lanes,int[] heads,int before,int held)throws IOException{
+        int pressed=0,hits=0;boolean scored=false;
+        while(frame.next())if(frame.field==3){
+            Fields cell=frame.child();
+            while(cell.next()){
+                if(cell.field==1){
+                    int k=cell.number();if(k<0||k>3)return false;
+                    pressed|=1<<k;
+                }else if(cell.field==31){
+                    int k=0,kind=0,grade=0;
+                    Fields hit=cell.child();
+                    while(hit.next()){
+                        if(hit.field==1)k=hit.number();
+                        if(hit.field==2)kind=hit.number();
+                        if(hit.field==3)grade=hit.number()&31;
+                    }
+                    if(k<0||k>3||kind!=1||grade<2||(pressed&(1<<k))==0)return false;
+                    if((mods&4)!=0)k=3-k;
+                    int bit=1<<k;
+                    if(((before|held|hits)&bit)!=0||heads[k]>=lanes[k].length)return false;
+                    int pos=lanes[k][heads[k]];
+                    if(Math.abs((long)time-chart.malodyHead(pos))*100>150L*judgeSpeed)return false;
+                    hits|=bit;
+                }else if(cell.field==41){cell.number();scored=true;}
+                else if(cell.field!=2&&cell.field!=11&&cell.field!=12&&cell.field!=21&&cell.field!=32&&
+                        (cell.field<42||cell.field>45))return false;
+            }
+        }
+        return hits!=0&&scored;
+    }
     // Keep the original judgement stream. During a resume countdown only
     // track the physical keys until the clock returns to the pause point.
     void decode(Chart c) throws IOException {
@@ -211,7 +244,7 @@ final class Replay {
         MalodyAcc converted=new MalodyAcc(c.notes);
         Arrays.fill(heads,0);
         int held=0,beforePause=0,guard=0,high=Integer.MIN_VALUE,prev=high,index=0,inputs=0;
-        boolean recovering=false,clockJitter=false;
+        boolean recovering=false,clockJitter=false,earlyResume=false;
         boolean onlyTouches=true,sawTouch=false,scoreUpdate=false;
         Fields row=new Fields(raw,0,raw.length);
         while(row.next()) if(row.field==9) {
@@ -241,6 +274,15 @@ final class Replay {
             }
             prev=time;
             int atBoundary=0;
+            if(recovering && time<high && ((long)high-time)*100<=150L*judgeSpeed
+                    && resumed(row.child(),time,c,indices,heads,beforePause,held)){
+                // Retain the recorded note times. Other lanes may still have
+                // a newer touch at the pause edge, so retain their release time.
+                releaseMissing(beforePause & ~held,high);
+                guard=held & ~beforePause;
+                held&=beforePause;
+                high=time;recovering=false;earlyResume=true;
+            }
             if(recovering && time>=high) {
                 // Re-gripping the same lane continues the original press. If
                 // released and not re-gripped, the song was frozen at high.
@@ -309,6 +351,7 @@ final class Replay {
         }
         require(high>=(held==0?lastHead:c.last)-190*rate,"回放未覆盖谱面结尾");
         for(int n:heads) require(n==0,"各列判定数与原谱不符，可能存在变换或记录不全");
+        if(earlyResume)actions.sort(Comparator.comparingInt(a->a.time));
         malody=converted;
     }
     private void releaseMissing(int released,int time) {

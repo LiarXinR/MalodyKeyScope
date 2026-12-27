@@ -9,6 +9,8 @@
 - 从 Maven Central 获取 [libxposed API 102.0.0](https://central.sonatype.com/artifact/io.github.libxposed/api/102.0.0)，将 AAR 放在 `build/api-102.0.0.aar`，或使用本机 Gradle 缓存。构建脚本会核对 SHA-256。API 由框架在运行时提供。
 - 准备 Android 标准调试密钥库 `%USERPROFILE%\.android\debug.keystore`。可以先在 Android Studio 构建任意本地调试项目来生成。请勿提交自己的签名密钥。
 
+首次构建需要下载 Shizuku API 13.1.5 的四个 AAR，脚本会校验 SHA-256。apksig 来自 Build Tools 的 apksigner.jar。调试签名与发布签名不同，无法覆盖发布版。免 Root 加载器会校验 KeyScope 签名，本地调试包不具备发布签名。
+
 ## 编译和测试
 
 在仓库根目录打开 PowerShell。NDK 可以放在 `build/android-ndk-r27d`，也可以指定实际的绝对路径。

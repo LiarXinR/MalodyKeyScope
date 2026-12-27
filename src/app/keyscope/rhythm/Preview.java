@@ -14,12 +14,37 @@ public final class Preview extends Activity {
     private Panel panel;
     private Dashboard dashboard;
     private int request;
+    private static final int REPORT=96;
+    private String pendingReport;
+    void previewReport(){
+        final String report=Diagnostics.report(this);
+        new Sheet.Builder(this).setTitle("诊断报告预览")
+            .setMessage(report)
+            .setNegativeButton("取消",null)
+            .setPositiveButton("另存为 TXT",(d,w)->{
+                pendingReport=report;
+                startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType("text/plain").putExtra(Intent.EXTRA_TITLE,"KeyScope-诊断报告.txt"),REPORT);
+            }).show();
+    }
+    private void saveReport(String text,Uri uri){
+        worker.execute(()->{
+            try(java.io.OutputStream out=getContentResolver().openOutputStream(uri,"wt")){
+                if(out==null)throw new java.io.IOException();
+                out.write(text.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            }catch(Exception e){notice("报告保存失败，请重新选择位置。");return;}
+            notice("诊断报告已保存");
+        });
+    }
+    private void notice(String text){
+        runOnUiThread(()->{if(!isDestroyed())android.widget.Toast.makeText(this,text,android.widget.Toast.LENGTH_LONG).show();});
+    }
     private int fps;
-    int targetFps(){return fps;}
+    int targetFps(){return frameLimit()==0?0:fps;}
+    int frameLimit(){return SettingsReceiver.prefs(this).getInt("appFps",0);}
     void setTargetFps(int value){
-        fps=value;
-        SettingsReceiver.prefs(this).edit().putInt("appFps",fps).apply();
-        applyFps(getWindow());
+        SettingsReceiver.prefs(this).edit().putInt("appFps",value).apply();
+        loadTargetFps();
     }
     private Display.Mode[] screenModes(){
         Display display=getWindowManager().getDefaultDisplay();
@@ -51,11 +76,16 @@ public final class Preview extends Activity {
     }
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
+        Appearance.loadTheme(this);
+        if(saved!=null)pendingReport=saved.getString("pendingReport");
         loadTargetFps();
-        getWindow().getDecorView().setBackgroundColor(Appearance.CANVAS);
+        getWindow().getDecorView().setBackgroundColor(Appearance.theme.canvas);
         if(!getIntent().getBooleanExtra("preview",false)) {
             HistoryLink.init(this);
-            dashboard=new Dashboard(this,worker,saved==null?-1:saved.getInt("tab",-1));
+            if(ThemeColors.AUTO.equals(SettingsReceiver.prefs(this).getString(ThemeColors.GAME_MODE,null)))
+                HistoryLink.pushSettings();
+            dashboard=new Dashboard(this,worker,saved==null?-1:saved.getInt("tab",-1),
+                saved!=null&&saved.getBoolean("paletteOpen"));
             return;
         }
         panel=new Panel(this,false);
@@ -63,14 +93,21 @@ public final class Preview extends Activity {
     }
     @Override protected void onSaveInstanceState(Bundle state){
         super.onSaveInstanceState(state);
-        if(dashboard!=null) state.putInt("tab",dashboard.currentTab());
+        state.putString("pendingReport",pendingReport);
+        if(dashboard!=null){
+            state.putInt("tab",dashboard.currentTab());
+            state.putBoolean("paletteOpen",dashboard.paletteExpanded());
+        }
     }
     @Override public Object onRetainNonConfigurationInstance(){
         return dashboard==null?null:dashboard.retained();
     }
     @Override protected void onResume() {
         super.onResume();
-        if(dashboard!=null) dashboard.resumed();
+        if(dashboard!=null){
+            Appearance.loadTheme(this);
+            dashboard.resumed();
+        }
     }
     @Override protected void onPause() {
         if(dashboard!=null) dashboard.paused();
@@ -101,6 +138,11 @@ public final class Preview extends Activity {
     }
     @Override protected void onActivityResult(int code,int result,Intent data) {
         super.onActivityResult(code,result,data);
+        if(code==REPORT){
+            String text=pendingReport;pendingReport=null;
+            if(result==RESULT_OK&&data!=null&&data.getData()!=null&&text!=null)saveReport(text,data.getData());
+            return;
+        }
         if(result!=RESULT_OK || data==null || data.getData()==null) return;
         if(dashboard!=null) dashboard.read(code,data.getData());
         else if(code==7) read(data.getData());
@@ -116,6 +158,7 @@ public final class Preview extends Activity {
                 c.contentId=ChartMatcher.digest(data);
                 runOnUiThread(()->{if(id==request) panel.show(c,uri==null?"示例谱面":"本地文件");});
             } catch(Exception e) {
+                Diagnostics.error(this,Issue.Area.CHART,e);
                 runOnUiThread(()->{if(id==request) panel.message("读取失败",Chart.problem(e));});
             }
         });

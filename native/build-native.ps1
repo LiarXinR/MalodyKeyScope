@@ -29,6 +29,7 @@ try {
     if (!$ir.Contains("define internal $jni") -or !$ir.Contains('target triple = "aarch64-')) {throw 'Unexpected Android LLVM IR'}
     $ir=$ir.Replace("define internal $jni","define $jni")
     $ir=$ir -replace '(?m)^define internal ([^\r\n]*?@(?:native_init|Java_app_keyscope_rhythm_UnityScene_readSelectedPath|Java_app_keyscope_rhythm_UnityScene_readRate|Java_app_keyscope_rhythm_UnityScene_readReplay|Java_app_keyscope_rhythm_UnityScene_readReplayClock)\()', 'define $1'
+    $ir=$ir -replace '(?m)^define internal ([^\r\n]*?@Java_app_keyscope_host_HostScene_read(?:Scene|SelectedPath|Rate|Replay|ReplayClock)\()', 'define $1'
     $ir | Set-Content 'scene.ll' -Encoding ascii
     Invoke-BuildTool '.\EmitObject.exe' @('scene.ll','scene.o')
     # Link-time import table only. The device's standard libdl.so resolves

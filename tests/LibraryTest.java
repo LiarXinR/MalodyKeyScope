@@ -105,6 +105,16 @@ public class LibraryTest {
                 throw new AssertionError("incompatible selection reported as matched");
             lib.selected("a/hard.osu");
             await(()->panel.chart!=null && panel.chart.version.equals("a/hard"));
+            Chart retained=panel.chart;
+            int scans=panel.scans;
+            lib.suspend();
+            open(b);
+            await(()->Handler.tasks.isEmpty());
+            lib.resumeExisting();
+            lib.selected("a/hard.osu");
+            await(()->Handler.tasks.isEmpty());
+            if(panel.chart!=retained || panel.scans!=scans) throw new AssertionError("warm resume reloaded chart");
+            System.out.println("PASS: warm resume retains selected chart and skips scan");
             lib.selected("a/hard.osu");
             if(panel.matched!=1) throw new AssertionError("match status missing or sent on every poll");
             panel.model=3;
@@ -170,6 +180,17 @@ public class LibraryTest {
             if(panel.chart!=null || lib.hasGroup()) throw new AssertionError("stale after resume");
             lib.selected("a/easy.osu");
             await(()->panel.chart!=null && panel.chart.version.equals("a/easy"));
+            // Editors can preserve both file size and timestamp when replacing a chart.
+            for(int event:new int[]{FileObserver.CLOSE_WRITE,FileObserver.MOVED_TO}){
+                Chart originalChart=panel.chart;
+                int expected=event==FileObserver.CLOSE_WRITE?3210:3000;
+                long stamp=b.lastModified(),bytes=b.length();
+                create(dir,"a/easy",expected);
+                if(!b.setLastModified(stamp) || b.length()!=bytes) throw new AssertionError("editor fixture");
+                FileObserver.active.get(b.getParent()).onEvent(event,b.getName());
+                await(()->panel.chart!=null && panel.chart!=originalChart && panel.chart.last==expected);
+            }
+            System.out.println("PASS: editor save and replacement invalidate the same-size same-time automatic selection");
             lib.scene(CardState.Scene.ROOM);
             String ka="@"+ChartMatcher.digest(Files.readAllBytes(a.toPath()))+"/0000000123";
             String kb="@"+ChartMatcher.digest(Files.readAllBytes(b.toPath()))+"/0000000123";
@@ -231,6 +252,14 @@ public class LibraryTest {
             await(()->panel.menu.size()==20 && panel.menu.stream().allMatch(d->d.algorithm==0));
             if(panel.menu.stream().anyMatch(d->!Double.isFinite(d.star)))
                 throw new AssertionError("missing score after switching");
+            int beforeResume=panel.scans;
+            List<Difficulty> complete=new ArrayList<>(panel.menu);
+            lib.suspend();
+            lib.resumeExisting();
+            await(()->Handler.tasks.isEmpty());
+            if(!panel.menu.equals(complete) || panel.scans!=beforeResume)
+                throw new AssertionError("warm resume replaced candidate list");
+            System.out.println("PASS: retain completed candidate list across foreground switch");
             System.out.println("PASS: chart pick bypasses blocked estimators, stale results discarded for 20 difficulties");
             System.out.println("PASS: unobserved download, duplicate names, moved folder, late scan after song switch");
             System.out.println("PASS: Library scan, exact change, back, follow, refresh during OPEN, play/home and resume");

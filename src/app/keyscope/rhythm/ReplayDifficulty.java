@@ -16,7 +16,7 @@ final class ReplayDifficulty extends TextView {
 
     ReplayDifficulty(Context context){
         super(context);
-        setTextColor(Appearance.GOLD);
+        setTextColor(Appearance.theme.gold);
         setTypeface(Typeface.DEFAULT_BOLD);
         setTextSize(14);
         setSingleLine();

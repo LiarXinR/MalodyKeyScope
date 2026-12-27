@@ -23,7 +23,7 @@ final class DifficultyGraph extends View {
     DifficultyGraph(Panel panel,Chart chart,TextView caption,Selection select,int left,int right,double rate) {
         super(panel.a);this.panel=panel;full=chart;this.caption=caption;this.select=select;
         this.rate=rate;from=left;to=right;armed=left<right;
-        setBackground(panel.round(Appearance.INSET,8));setClickable(true);
+        setBackground(panel.round(Appearance.theme.inset,8));setClickable(true);
         title();
     }
     void update(float[] points){
@@ -43,7 +43,7 @@ final class DifficultyGraph extends View {
             setContentDescription(caption.getText());
             return;
         }
-        setContentDescription("全谱难度曲线，双击后左右拖动选段，再次双击返回全谱");
+        setContentDescription("全谱难度曲线，高难段用不同颜色标出。双击后左右拖动选段，再次双击返回全谱");
         caption.setText(!armed?"难度走势 · 双击选段":from>=to?"拖动选段 · 双击退出":
             stamp(from)+"  –  "+stamp(to)+"    ·    双击返回全谱");
     }
@@ -59,15 +59,15 @@ final class DifficultyGraph extends View {
         float step=(float)getWidth()/n,h=getHeight();
         for(int i=0;i<n;i++){
             float f=curve[i]/max;
-            ink.setColor(f>.9f?Appearance.GOLD:CYAN);
+            ink.setColor(f>.9f?Appearance.theme.peak:Appearance.theme.accent);
             canvas.drawRect(i*step,h-4-Math.max(1,(h-9)*f),(i+.84f)*step,h-4,ink);
         }
         if(!armed)return;
         float l=dragging?Math.min(x0,x1):from<to?x(from):0;
         float r=dragging?Math.max(x0,x1):from<to?x(to):getWidth();
-        ink.setColor(0xba06111e);canvas.drawRect(0,0,l,h,ink);canvas.drawRect(r,0,getWidth(),h,ink);
-        ink.setColor(0x40ffe3a1);canvas.drawRect(l,0,r,h,ink);
-        ink.setColor(Appearance.GOLD);canvas.drawRect(l,0,l+panel.dp(2),h,ink);canvas.drawRect(r-panel.dp(2),0,r,h,ink);
+        ink.setColor(Appearance.theme.light?0xbaffffff:0xba06111e);canvas.drawRect(0,0,l,h,ink);canvas.drawRect(r,0,getWidth(),h,ink);
+        ink.setColor(Appearance.theme.light?0x25b96b00:0x40ffe3a1);canvas.drawRect(l,0,r,h,ink);
+        ink.setColor(Appearance.theme.gold);canvas.drawRect(l,0,l+panel.dp(2),h,ink);canvas.drawRect(r-panel.dp(2),0,r,h,ink);
     }
     @Override public boolean onTouchEvent(MotionEvent e){
         if(curve==null && !armed && !doubleTap) return false;

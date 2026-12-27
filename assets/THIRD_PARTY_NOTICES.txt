@@ -42,3 +42,6 @@ malody2osu — https://github.com/Jakads/malody2osu
 
 Android module API (provided at runtime, not bundled)
 https://github.com/libxposed/api
+
+Android apksig · Android Open Source Project · Apache 2.0 · apksig-LICENSE.txt
+Shizuku API 13.1.5 · RikkaW · MIT · Shizuku-API-LICENSE.txt
