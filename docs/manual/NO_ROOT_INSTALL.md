@@ -2,6 +2,8 @@
 
 [人工维护](README.md) · [常见问题](FAQ.md) · [返回首页](../../README.md)
 
+## 本界面为人工提供初稿（原文案）及图片，由AI订正并补充后完成，已由人工复验。
+
 文案与截图来自 LiarXinR，使用 KeyScope 1.0.4-preview。
 
 > [!WARNING]
