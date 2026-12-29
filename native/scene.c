@@ -119,7 +119,20 @@ static int literal(Ref type,const char *name,int bytes,Word *out) {
     if(!f || (field_get_flags(f)&0x57)!=0x56) return 0;
     return scalar(field_get_value_object(f,0),bytes,out);
 }
+// Discover the optional skin query during the existing incremental scan.
+// Keep metadata only, never a reference to the active skin or its owner.
+static Ref skinOwner,skinQuery;
+static int ambiguousSkin;
 static int candidate(Ref cls) {
+    if(cls && equal(class_get_namespace(cls),"Malody.Skin")){
+        Ref m=class_get_method_from_name(cls,"SkinInUseForMode",2);
+        UInt impl=0;
+        if(m && method_get_class(m)==cls && (method_get_flags(m,&impl)&0x17)==6){
+            if(skinQuery && skinQuery!=m)ambiguousSkin=1;
+            skinOwner=cls;skinQuery=m;
+        }
+        return 0;
+    }
     if(!cls || !equal(class_get_namespace(cls),"Malody.Scene")) return 0;
     Ref getter=class_get_method_from_name(cls,"get_CurrentScene",0);
     if(!getter || method_get_class(getter)!=cls) return 0;

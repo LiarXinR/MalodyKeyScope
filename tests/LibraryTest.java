@@ -55,10 +55,20 @@ class Panel {
     void pending(){message("","");}
     void backButton(){}
     void recheck(){}
-    void message(String title,String body){chart=null;menu.clear();label=title+body;}
+    void message(String title,String body){chart=null;menu.clear();marked=null;label=title+body;}
     void show(Chart c,String source){chart=c;label=source;}
     static String fmt(String format,Object... args){return String.format(Locale.ROOT,format,args);}
-    android.widget.TextView candidate(Difficulty d){menu.add(d);return new android.widget.TextView();}
+    File marked;
+    void markCandidate(android.widget.TextView row,Difficulty d,boolean current){
+        if(current)marked=d.file;
+        else if(d.file.equals(marked))marked=null;
+    }
+    android.widget.TextView candidate(Difficulty d,boolean current){
+        menu.add(d);
+        android.widget.TextView row=new android.widget.TextView();
+        markCandidate(row,d,current);
+        return row;
+    }
 }
 
 public class LibraryTest {
@@ -121,6 +131,7 @@ public class LibraryTest {
             lib.back();
             lib.selected("a/hard.osu");
             await(()->panel.menu.size()==2);
+            if(!a.equals(panel.marked))throw new AssertionError("current chart missing");
             if(Analyser.calls!=0 || panel.menu.stream().anyMatch(d->d.label().contains("计算中")))
                 throw new AssertionError("NPS must not run candidate estimates");
             if(panel.byModel || panel.desc) throw new AssertionError("first menu must use ascending NPS");
@@ -133,6 +144,7 @@ public class LibraryTest {
             lib.restoreSort(false,false);
             lib.restoreSort(panel.savedSort,panel.savedDesc);
             lib.back();
+            if(!a.equals(panel.marked))throw new AssertionError("current chart lost on sort");
             if(!panel.byModel || !panel.desc) throw new AssertionError("sort not restored on return");
             lib.reverse();
             lib.sortBy(false);

@@ -77,6 +77,9 @@ final class Chart {
     }
     // Negative inherited osu! timing points retain scroll velocity, not BPM.
     final TreeMap<Double,Double> scroll=new TreeMap<>();
+    // Visual only. Analysis still receives the original osu-compatible timing data.
+    final TreeMap<Double,Double> motion=new TreeMap<>();
+    boolean osuMotion;
     final TreeMap<Double,Double> tempo = new TreeMap<>();
     final TreeMap<Integer,Integer> rows = new TreeMap<>();
     final double[] coverage = new double[4];
@@ -224,6 +227,7 @@ final class Chart {
     }
     void osu(BufferedReader r) throws IOException {
         boolean mania=false;
+        osuMotion=true;
         String section="",line;
         while((line=r.readLine())!=null) {
             line=line.trim();
@@ -264,7 +268,7 @@ final class Chart {
         }
     }
     private static class Event {
-        double beat=Double.NaN, end=Double.NaN, bpm, offset, scroll=1;
+        double beat=Double.NaN, end=Double.NaN, bpm, offset, scroll=Double.NaN;
         String sound;
         int col=-1,type;
     }
@@ -365,8 +369,11 @@ final class Chart {
             if(replayClock) tempoPoint(t.offset,60000/t.bpm,t.beat);
             prev=t;
         }
-        for(Event e:effects) if(Double.isFinite(e.beat) && Double.isFinite(e.scroll))
-            scroll.put((double)at(time,e.beat),-Math.min(1e308,100/Math.abs(e.scroll)));
+        for(Event e:effects) if(Double.isFinite(e.beat) && Double.isFinite(e.scroll)){
+            double when=at(time,e.beat);
+            scroll.put(when,-Math.min(1e308,100/Math.abs(e.scroll)));
+            motion.put(when,e.scroll);
+        }
         if(replayClock) for(Event n:items) if(n.type==1 && n.sound!=null && !n.sound.isEmpty()) {
             double start=(Double.isFinite(n.beat)?at(time,n.beat):0)+n.offset;
             if(Math.abs(start)<86400000) {audioName=n.sound;audioStart=(int)Math.round(start);}

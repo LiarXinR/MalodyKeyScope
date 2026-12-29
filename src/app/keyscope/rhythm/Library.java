@@ -405,7 +405,11 @@ final class Library {
         missScans=0;
         nextMissScan=0;
         diagnostic("matched");
-        if(!selection.confirm(f)) return;
+        if(!selection.confirm(f)){
+            if(selection.showingMenu && changed)
+                options.forEach((d,v)->panel.markCandidate(v,d,d.file.equals(selection.confirmed)));
+            return;
+        }
         deferred.clear();
         Log.i("InsightCard","Scene selection changed");
         cancelBatch();
@@ -509,7 +513,7 @@ final class Library {
         menu.sort(Difficulty.order(byStar,descending));
         panel.menuHeader(menu.size(),byStar,descending,computing,menuRate);
         options.clear();
-        for(Difficulty d:menu) options.put(d,panel.candidate(d));
+        for(Difficulty d:menu) options.put(d,panel.candidate(d,d.file.equals(selection.confirmed)));
     }
     private void rateMenu(List<Difficulty> rows,int id) {
         MenuBatch batch=new MenuBatch(id);
@@ -576,7 +580,7 @@ final class Library {
             if(id!=request) return;
             if(result!=null || analyse) d.apply(result,algorithm,speed,window,detect);
             android.widget.TextView option=options.get(d);
-            if(option!=null) option.setText(d.label());
+            if(option!=null) panel.markCandidate(option,d,d.file.equals(selection.confirmed));
             if(--remaining==0){
                 computing=false;
                 if(byStar) renderMenu();

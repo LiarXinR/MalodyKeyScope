@@ -195,6 +195,11 @@ public class ReplayCheck {
            !o.withSlot(1,3).order().equals("132") || !new Options("222",0).order().equals("102"))
             throw new AssertionError("slot order");
         Replay r=new Replay(Files.readAllBytes(Paths.get(args[0])));
+        LaneAcc meter=new LaneAcc(4);
+        r.visitGrades(meter::recorded);
+        if(!meter.complete(60)||meter.complete(61)||meter.overall()!=0||
+           !java.util.Arrays.equals(meter.stats(0).miss,new int[]{15,15,15,15}))
+            throw new AssertionError("result lane counts");
         try {r.match(new byte[0]);throw new AssertionError("mismatch");} catch(IOException expected){}
         Chart c=r.match(Files.readAllBytes(Paths.get(args[1])));
         int before=c.last;
@@ -230,7 +235,7 @@ public class ReplayCheck {
             !display.at(400).summary().contains("LN 7") || !display.at(1400).summary().equals("VIBRO") ||
             !display.range(part,1400,1800).rank.equals("VIBRO") ||
             display.range(part,900,1800).peak!=6) throw new AssertionError("LN visibility and Vibro");
-        if(!display.at(0).lnLine.equals("LN —") || !display.at(400).lnLine.equals("LN 6.00★   7") ||
+        if(!display.at(0).lnLine.equals("LN —") || !display.at(400).lnLine.equals("LN 6.00★   LN 7") ||
             !display.at(1400).lnLine.isEmpty() || !display.at(1400).rcLine.equals("VIBRO") ||
             segments.at(1100).rcLine.contains("LN") || !segments.at(15000).lnLine.isEmpty())
             throw new AssertionError("HUD must keep RC and LN in separate rows");

@@ -14,6 +14,10 @@ public final class Preview extends Activity {
     private Panel panel;
     private Dashboard dashboard;
     private int request;
+    SkinLibrary skins(SkinUse use){return new SkinLibrary(this,use,()->{
+        if(use==SkinUse.PREVIEW)HistoryLink.pushSettings();
+        else if(dashboard!=null)dashboard.skinChanged();
+    });}
     private static final int REPORT=96;
     private String pendingReport;
     void previewReport(){
@@ -56,7 +60,8 @@ public final class Preview extends Activity {
         }
         return modes.toArray(new Display.Mode[0]);
     }
-    void applyFps(Window window){
+    void applyFps(Window window){applyFps(window,fps);}
+    void applyFps(Window window,int fps){
         // Only request modes at the current resolution. No system-wide changes.
         Display.Mode preferred=null;
         for(Display.Mode mode:screenModes()){
@@ -79,9 +84,9 @@ public final class Preview extends Activity {
         Appearance.loadTheme(this);
         if(saved!=null)pendingReport=saved.getString("pendingReport");
         loadTargetFps();
+        HistoryLink.init(this);
         getWindow().getDecorView().setBackgroundColor(Appearance.theme.canvas);
         if(!getIntent().getBooleanExtra("preview",false)) {
-            HistoryLink.init(this);
             if(ThemeColors.AUTO.equals(SettingsReceiver.prefs(this).getString(ThemeColors.GAME_MODE,null)))
                 HistoryLink.pushSettings();
             dashboard=new Dashboard(this,worker,saved==null?-1:saved.getInt("tab",-1),
@@ -104,12 +109,14 @@ public final class Preview extends Activity {
     }
     @Override protected void onResume() {
         super.onResume();
+        if(panel!=null&&panel.player!=null)panel.player.refreshSkin();
         if(dashboard!=null){
             Appearance.loadTheme(this);
             dashboard.resumed();
         }
     }
     @Override protected void onPause() {
+        if(panel!=null&&panel.player!=null)panel.player.pause();
         if(dashboard!=null) dashboard.paused();
         super.onPause();
     }
@@ -138,6 +145,10 @@ public final class Preview extends Activity {
     }
     @Override protected void onActivityResult(int code,int result,Intent data) {
         super.onActivityResult(code,result,data);
+        for(SkinUse use:SkinUse.values())if(code==use.picker){
+            if(result==RESULT_OK&&data!=null)skins(use).onResult(data);
+            return;
+        }
         if(code==REPORT){
             String text=pendingReport;pendingReport=null;
             if(result==RESULT_OK&&data!=null&&data.getData()!=null&&text!=null)saveReport(text,data.getData());
@@ -162,6 +173,10 @@ public final class Preview extends Activity {
                 runOnUiThread(()->{if(id==request) panel.message("读取失败",Chart.problem(e));});
             }
         });
+    }
+    @Override public void onBackPressed(){
+        if(panel!=null && panel.player!=null){panel.player.dismiss();return;}
+        super.onBackPressed();
     }
     @Override protected void onDestroy() {
         request++;if(dashboard!=null) dashboard.destroy();

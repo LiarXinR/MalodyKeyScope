@@ -72,7 +72,7 @@ public class ThemeTest {
         }
         assert ThemeColors.sidebar(813,1219)&&ThemeColors.sidebar(1219,813);
         assert !ThemeColors.sidebar(935,410);
-        assert Arrays.equals(ThemeColors.navigation(true),new int[]{0,3,1,4,5,2});
+        assert Arrays.equals(ThemeColors.navigation(true),new int[]{0,3,1,4,2});
         System.out.println("PASS theme id fallback, accent contrast, phone/tablet nav and tile sizes");
     }
 }

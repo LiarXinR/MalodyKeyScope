@@ -32,12 +32,15 @@ final class ReplayStore {
         return p[0].equalsIgnoreCase(r.md5) && r.score==Long.parseLong(p[1]) && r.scoreTime==Long.parseLong(p[2]);
     }
     Analysis recorded(String key,String payload,boolean playback,long since,BooleanSupplier cancelled) throws Exception {
+        return analyze(recordedFile(key,payload,playback,since,cancelled),null,cancelled);
+    }
+    Replay recordedFile(String key,String payload,boolean playback,long since,BooleanSupplier cancelled) throws Exception {
         if(payload!=null) {
             Replay r=new Replay(Base64.getDecoder().decode(payload));
             require(matches(r,key),"回放与所选成绩不匹配");
-            return analyze(r,null,cancelled);
+            return r;
         }
-        if(!playback) return latest(key,since,cancelled);
+        if(!playback) return latestFile(key,since,cancelled);
         // Historical replays can be years older than this session. Prioritize
         // the recorded minute, then check the rest by exact identity.
         long time=Long.parseLong(key.substring(44))*1000L;
@@ -58,7 +61,7 @@ final class ReplayStore {
                 }
                 r=read(file);
             } catch(IOException ignored){continue;}
-            if(matches(r,key)) return analyze(r,null,cancelled);
+            if(matches(r,key)) return r;
         }
         throw new IOException("未找到与播放记录对应的 .mrv");
     }
@@ -268,8 +271,11 @@ final class ReplayStore {
         return analyze(r,null,cancelled);
     }
     Analysis latest(String id,long since,BooleanSupplier cancelled) throws Exception {
+        return analyze(latestFile(id,since,cancelled),null,cancelled);
+    }
+    private Replay latestFile(String id,long since,BooleanSupplier cancelled) throws Exception {
         File[] files=newest();
-        if(id==null) return analyze(read(files[0]),null,cancelled);
+        if(id==null) return read(files[0]);
         String[] parts=id.split("/");
         require(parts.length==3 && since>0,"未确认本局身份");
         for(int i=0;i<Math.min(8,files.length) && !cancelled.getAsBoolean();i++) {
@@ -277,7 +283,7 @@ final class ReplayStore {
             Replay r;
             try {r=read(files[i]);} catch(IOException e){continue;}
             if(!matches(r,id)) continue;
-            return analyze(r,null,cancelled);
+            return r;
         }
         throw new IOException("未找到与本局一致的已保存回放");
     }

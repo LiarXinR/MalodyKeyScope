@@ -26,6 +26,21 @@ final class HistoryLink {
         if(receiver==null) receiver=new Messenger(new Handler(Looper.getMainLooper(),msg->{
             String host=GameHosts.sender(app,msg.sendingUid);
             if(host==null) return true;
+            if(msg.what==SKIN && msg.replyTo!=null && host.equals(GameHosts.last(app))){
+                Messenger reply=msg.replyTo;int keys=msg.arg1,ticket=msg.arg2;
+                if(keys<1||keys>18)return true;
+                String id=KeySkin.active(app,keys);
+                KeySkin.worker.execute(()->{
+                    try(ParcelFileDescriptor f=id.isEmpty()?null:ParcelFileDescriptor.open(KeySkin.file(app,id),ParcelFileDescriptor.MODE_READ_ONLY)){
+                        Message answer=Message.obtain(null,SKIN,keys,ticket,f);
+                        answer.getData().putString("skinId",id);
+                        reply.send(answer);
+                    }catch(IOException|RuntimeException|RemoteException failed){
+                        try{reply.send(Message.obtain(null,SKIN,keys,ticket));}catch(RemoteException ignored){}
+                    }
+                });
+                return true;
+            }
             if(msg.what==PREFS && host.equals(GameHosts.last(app))) {
                 Bundle changes=msg.getData();
                 if(changes.containsKey("issueKind")){
@@ -176,7 +191,7 @@ final class HistoryLink {
             Handler timeout=new Handler(Looper.getMainLooper());
             java.util.concurrent.atomic.AtomicBoolean expired=new java.util.concurrent.atomic.AtomicBoolean();
             Runnable stop=()->{expired.set(true);try {input.close();} catch(Exception ignored){}};
-            timeout.postDelayed(stop,30000);
+            timeout.postDelayed(stop,kind==CURRENT_SKIN?3000:30000);
             try {
                 T value=reader.read(new DataInputStream(new BufferedInputStream(input)));
                 if(!link.host.equals(GameHosts.last(client))) throw new IOException("成绩来源已切换，请重新读取");
@@ -208,10 +223,17 @@ final class HistoryLink {
     private boolean registered;
     private volatile int serial,settlement;
     private int uid=-1,od=80;
-    private volatile boolean showResult=true;
+    private volatile boolean showResult=true,summaryEnabled=true,summaryChart=Options.DEFAULT_CHART_PAGE;
+    private volatile int summaryRows=Options.LANE_DISPLAY;
+    boolean chartPage(){return summaryChart;}
+    int summaryRows(){return summaryRows;}
     private boolean tails=true,result,playback;
     private String replayKey,replayPayload;
-    boolean enabled(){return showResult;}
+    boolean needsPlayback(){return summaryEnabled||panel.replayLanes();}
+    String playbackKey(){return playing&&playback?replayKey:null;}
+    String playbackData(){return replayPayload;}
+    boolean enabled(){return summaryEnabled;}
+    boolean conversion(){return showResult;}
     private volatile boolean playing;
     private long started;
     private String resultId;
@@ -227,6 +249,10 @@ final class HistoryLink {
     }
     void settings(Bundle b) {
         showResult=b.getBoolean("result",true);
+        summaryEnabled=b.getBoolean("summaryEnabled",showResult);
+        summaryChart=b.getBoolean("summaryChart",Options.DEFAULT_CHART_PAGE);
+        summaryRows=Options.resultRows(b.getBoolean("summaryNumbers",true),
+            b.getBoolean("summaryBars",true),b.getBoolean("summaryHands",true));
         tails=b.getBoolean("tails",true);od=b.getInt("od",80);
         panel.syncJudge(od,tails);
     }
@@ -240,6 +266,59 @@ final class HistoryLink {
         try {appEndpoint.send(msg);Log.i("InsightCard","Companion connected: "+panel.a.getPackageName());}
         catch(RemoteException e){Log.w("InsightCard","History link unavailable");}
     }
+    private static final int SKIN=17,SCAN_SKINS=18,READ_SKIN=19,CURRENT_SKIN=20;
+    static KeySkin currentSkin(int keys,String style)throws Exception{
+        return request(CURRENT_SKIN,keys,null,style,0,in->in.readBoolean()?KeySkin.read(in,keys):null);
+    }
+    static List<GameSkins.Item> skins()throws Exception{
+        return request(SCAN_SKINS,0,null,in->{
+            String why=in.readUTF();if(!why.isEmpty())throw new IOException(why);
+            int n=in.readInt();SkinPack.check(n>=0&&n<=GameSkins.LIMIT,"皮肤列表异常");
+            List<GameSkins.Item> items=new ArrayList<>();
+            for(int i=0;i<n;i++)items.add(new GameSkins.Item(in));
+            items.sort(Comparator.comparingInt((GameSkins.Item v)->v.keys).thenComparing(v->v.title,String.CASE_INSENSITIVE_ORDER));
+            return items;
+        });
+    }
+    static void readSkin(String id,OutputStream out)throws Exception{
+        request(READ_SKIN,0,id,in->{
+            String why=in.readUTF();if(!why.isEmpty())throw new IOException(why);
+            SkinPack.copy(in,out,64<<20);return null;
+        });
+    }
+    private java.util.function.Consumer<KeySkin> skinCallback;
+    private int skinTicket,skinKeys;
+    private String savedSkinId;
+    private KeySkin savedSkin;
+    void clearSkin(){skinTicket++;skinCallback=null;}
+    void skin(int keys,java.util.function.Consumer<KeySkin> cb){
+        clearSkin();
+        String id=panel.manualSkin(keys);
+        if("".equals(id)){savedSkin=null;cb.accept(null);return;}
+        if(savedSkin!=null&&savedSkin.keys==keys&&savedSkinId!=null&&savedSkinId.equals(id)){
+            cb.accept(savedSkin);return;
+        }
+        skinKeys=keys;skinCallback=cb;
+        int ticket=skinTicket;
+        requestSkin(ticket);
+        ui.postDelayed(()->{
+            if(ticket!=skinTicket||skinCallback==null||panel.closed)return;
+            panel.refreshSettings();
+            ui.postDelayed(()->requestSkin(ticket),350);
+        },650);
+        ui.postDelayed(()->finishSkin(ticket,null,null),2300);
+    }
+    private void requestSkin(int ticket){
+        if(ticket!=skinTicket||skinCallback==null||panel.closed||appEndpoint==null)return;
+        Message m=Message.obtain(null,SKIN,skinKeys,ticket);m.replyTo=endpoint;
+        try{appEndpoint.send(m);}catch(RemoteException ignored){}
+    }
+    private void finishSkin(int ticket,String id,KeySkin skin){
+        if(ticket!=skinTicket||skinCallback==null||panel.closed)return;
+        if(skin!=null){savedSkinId=id;savedSkin=skin;}
+        java.util.function.Consumer<KeySkin> cb=skinCallback;
+        clearSkin();cb.accept(skin);
+    }
     private boolean accept(Message msg) {
         if(msg.what==DISPLAY && uid>=0 && msg.sendingUid==uid && !panel.closed) {
             panel.pushedSettings(msg.getData());
@@ -252,15 +331,49 @@ final class HistoryLink {
             }
             return true;
         }
+        if(msg.what==SKIN&&msg.obj==null&&uid>=0&&msg.sendingUid==uid&&msg.arg1==skinKeys){
+            finishSkin(msg.arg2,null,null);return true;
+        }
         if(!(msg.obj instanceof ParcelFileDescriptor)) return true;
         ParcelFileDescriptor pipe=(ParcelFileDescriptor)msg.obj;
-        if(uid<0 || msg.sendingUid!=uid || panel.closed || (msg.what!=AUTO && msg.what!=LIST && msg.what!=OPEN && msg.what!=MUSIC && msg.what!=STORAGE)) {
+        if(msg.what==SKIN && uid>=0 && msg.sendingUid==uid && !panel.closed &&
+            msg.arg2==skinTicket && msg.arg1==skinKeys && skinCallback!=null){
+            int ticket=skinTicket,keys=msg.arg1;
+            String id=msg.getData().getString("skinId");
+            KeySkin.worker.execute(()->{
+                try{
+                    KeySkin skin=KeySkin.read(new ParcelFileDescriptor.AutoCloseInputStream(pipe),keys);
+                    panel.a.runOnUiThread(()->finishSkin(ticket,id,skin));
+                }catch(IOException|RuntimeException failed){
+                    panel.a.runOnUiThread(()->finishSkin(ticket,null,null));
+                }
+            });
+            return true;
+        }
+        if(uid<0 || msg.sendingUid!=uid || panel.closed || (msg.what!=AUTO && msg.what!=LIST && msg.what!=OPEN && msg.what!=MUSIC && msg.what!=STORAGE && msg.what!=SCAN_SKINS && msg.what!=READ_SKIN && msg.what!=CURRENT_SKIN)) {
             try {pipe.close();} catch(IOException ignored){}
             return true;
         }
         final String hash=msg.getData().getString("hash");
         final int kind=msg.what,index=msg.arg1,order=msg.arg2;
         final String query=msg.getData().getString("query","");
+        if(kind==CURRENT_SKIN){
+            panel.live.skinFolder(index,folder->KeySkin.worker.execute(()->{
+                try(DataOutputStream out=new DataOutputStream(new BufferedOutputStream(new ParcelFileDescriptor.AutoCloseOutputStream(pipe)))){
+                    if(!playing&&!panel.closed&&index>=1&&index<=18)KeySkin.current(panel.a,index,query,folder,out);
+                }catch(Exception ignored){}
+            }));
+            return true;
+        }
+        if(kind==SCAN_SKINS||kind==READ_SKIN){
+            KeySkin.worker.execute(()->{
+                try(DataOutputStream out=new DataOutputStream(new BufferedOutputStream(new ParcelFileDescriptor.AutoCloseOutputStream(pipe)))){
+                    if(playing){out.writeUTF("请在游玩结束后识别皮肤");return;}
+                    GameSkins.serve(panel.a.getExternalFilesDir(null),kind==READ_SKIN?(hash==null?"":hash):null,out);
+                }catch(IOException|RuntimeException ignored){}
+            });
+            return true;
+        }
         if(kind==STORAGE){
             panel.library.history(()->{
                 try(DataOutputStream out=new DataOutputStream(new ParcelFileDescriptor.AutoCloseOutputStream(pipe))){
@@ -335,7 +448,7 @@ final class HistoryLink {
             replayKey=replayPayload=null;
             return;
         }
-        if(!showResult) return;
+        if(!enabled()) return;
         panel.message(playback?"成绩回放":"本局成绩","正在核对回放与谱面…");
         int token=settlement;
         if(playback && replayKey!=null && replayPayload!=null) {
@@ -349,7 +462,7 @@ final class HistoryLink {
         },6500);
     }
     void capture(String key,String payload,boolean watching) {
-        if(!showResult || key==null || !key.matches("[a-fA-F0-9]{32}/[0-9]{10}/[0-9]{10}")) return;
+        if(!(watching?needsPlayback():enabled()) || key==null || !key.matches("[a-fA-F0-9]{32}/[0-9]{10}/[0-9]{10}")) return;
         if(watching) {
             if(!playing || !playback) return;
             replayKey=key;replayPayload=payload;
@@ -375,13 +488,36 @@ final class HistoryLink {
         panel.library.history(()->{
             if(token!=settlement) return;
             try {
-                ReplayStore.Analysis a=store.recorded(key,payload,historical,since,()->token!=settlement);
-                if(token!=settlement) return;
-                Rejudge j=a.score(target,tail);
+                Replay file=store.recordedFile(key,payload,historical,since,()->token!=settlement);
+                Chart chart=store.currentChart(file.md5,()->token!=settlement);
+                ReplayStore.Analysis a=new ReplayStore.Analysis(file,chart);
+                if(token!=settlement)return;
+                LaneAcc totals=null;
+                if(summaryRows!=0&&LaneAcc.supported(chart.keys)){
+                    LaneAcc meter=new LaneAcc(chart.keys);
+                    try{
+                        file.visitGrades(meter::recorded);
+                        if(meter.complete(chart.notes))totals=meter;
+                    }catch(IOException incomplete){ /* Keep the score and chart available. */ }
+                }
+                LaneAcc complete=totals;
+                Rejudge score=null;
+                String note=null;
+                if(showResult){
+                    try{
+                        if(chart.keys!=4)throw new IOException("目前只支持换算 4K 谱面的 OD 成绩");
+                        file.decode(chart);
+                        score=a.score(target,tail);
+                    }catch(IOException unavailable){
+                        note=reason(unavailable);
+                    }
+                }
+                Rejudge j=score;
+                String warning=note;
                 ui.post(()->{
                     if(token!=settlement || panel.closed) return;
                     Log.i("InsightCard","Result matched");
-                    panel.summary(a,j,target,tail,historical);
+                    panel.summary(a,j,target,tail,historical,complete,warning);
                 });
             } catch(Exception e) {
                 ui.postDelayed(()->{

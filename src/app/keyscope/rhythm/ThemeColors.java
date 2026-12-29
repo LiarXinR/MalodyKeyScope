@@ -17,7 +17,7 @@ final class ThemeColors {
     static final ThemeColors[] DAY={
         day(0,0xff6043b9,0xffeee9ff,0xffc0b1ef),
         day(1,0xff145e9c,0xffe1f1ff,0xff99c7ec),
-        day(2,0xff006856,0xffdcf6ee,0xff8ed5c5),
+        day(2,0xff006450,0xffc8f1df,0xff8ed5c5),
         day(3,0xffa52b62,0xffffe6f0,0xffeaa3c0),
         day(4,0xff93440b,0xffffecda,0xfff0b985),
         day(5,0xff46546b,0xffe5ebf4,0xffb0bfd3)
@@ -53,16 +53,16 @@ final class ThemeColors {
         this.id=id;this.name=name;this.accent=accent;this.active=active;this.track=track;this.light=light;
         boolean warm="apricot".equals(id)||"rose".equals(id);
         peak=soft?(warm?0xff0052a0:0xffa31d30):warm?(light?0xff0068b4:0xff56dafa):(light?0xffb72d3d:0xffff866f);
-        canvas=soft?0xffd9dfe5:light?tint(0xfffbfbfc,accent,3):0xff10121c;
-        surface=soft?tint(0xfff1f3f4,accent,3):light?0xffffffff:0xff1a1d2b;
-        edge=soft?tint(0xffdce1e5,accent,9):light?tint(0xffebedf2,accent,5):0xff303446;
-        inset=soft?0xfff9fafa:light?tint(0xfffdfdfe,accent,3):0xff121420;
-        control=soft?tint(0xffe8eaec,accent,6):light?tint(0xfffafbfc,accent,5):0xff292c40;
-        ink=soft?0xff141d2b:light?0xff1c2436:0xfff2f6fb;
-        secondary=soft?0xff2d3b4b:light?0xff535f74:0xffaabbd0;
+        canvas=soft?0xffd9dfe5:light?0xfff4f3ee:0xff10121c;
+        surface=soft?0xfff2f3ee:light?0xffffffff:0xff1a1d2b;
+        edge=soft?tint(0xffdce1e5,accent,9):light?0xffe9e7df:0xff303446;
+        inset=soft?0xfff9fafa:light?0xfffcfcf9:0xff121420;
+        control=soft?0xffe4e8e4:light?0xfff2f3ef:0xff292c40;
+        ink=soft?0xff202931:light?0xff252a2c:0xfff2f6fb;
+        secondary=soft?0xff404e5a:light?0xff586462:0xffaabbd0;
         gold=soft?0xff663900:light?0xff854f00:0xffffd08a;
         card=soft?surface:light?0xfcffffff:0xf9131d2a;
-        hud=soft?tint(0xffebedef,accent,4):light?0xfafaffff:0xef101a27;
+        hud=soft?0xffeff2ef:light?0xfafaffff:0xef101a27;
         bar=soft?tint(0xffd6dce0,accent,8):light?tint(0xffe4e9ed,accent,5):0xff39495c;
         warning=light?0xffaf213c:0xffffadb7;
     }
@@ -113,7 +113,7 @@ final class ThemeColors {
         return width>=930&&height>=480 || width>=720&&height>=600;
     }
     static int[] navigation(boolean sidebar){
-        return sidebar?new int[]{0,3,1,4,5,2}:new int[]{0,3,1,4,2};
+        return new int[]{0,3,1,4,2};
     }
     static int columns(int available,float scale){
         int min=(int)(96+68*Math.max(1f,scale));

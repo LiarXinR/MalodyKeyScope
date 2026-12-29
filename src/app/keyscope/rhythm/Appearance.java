@@ -78,17 +78,19 @@ final class Appearance {
     static GradientDrawable shape(View v,int fill,int edge,int radius){
         GradientDrawable bg=new GradientDrawable();
         bg.setColor(fill);bg.setCornerRadius(dp(v,radius));
-        if(edge!=0) bg.setStroke(Math.max(1,dp(v,1)/2),edge);
+        if(edge!=0) bg.setStroke(Math.max(1,theme.light?dp(v,1):dp(v,1)/2),edge);
         return bg;
     }
     static void interactive(View v,int fill,int edge,int radius){
+        if(theme.light && (edge==theme.edge || (edge==0 && (fill==theme.control||fill==theme.active))))
+            edge=theme.soft?0xffabb9c4:0xffbac1c2;
         v.setBackground(new RippleDrawable(ColorStateList.valueOf(theme.light?0x16000000:0x28ffffff),shape(v,fill,edge,radius),null));
     }
     static void button(TextView v,boolean selected){
         v.setSelected(selected);
         boolean pastel=selected&&theme.light&&!theme.soft;
         v.setTextColor(pastel?theme.accent:selected?theme.inset:theme.ink);
-        interactive(v,pastel?theme.active:selected?theme.accent:theme.control,pastel?theme.accent:selected?0:theme.edge,10);
+        interactive(v,pastel?theme.active:selected?theme.accent:theme.control,pastel?theme.track:selected?0:theme.edge,10);
     }
     static void tint(Switch sw){
         sw.setShowText(false);

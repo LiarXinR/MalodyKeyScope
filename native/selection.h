@@ -372,6 +372,34 @@ static int replayPosition(void) {
     return time>=-86400000 && time<=86400000?time:-100000000;
 }
 static int liveRate(Ref info);
+// Optional HUD metadata. Never substitute the user's rejudging preferences.
+static int liveRules(Ref info,Ref replay,int watching){
+    Ref score=liveGetter(replay,"get_Score");
+    Ref mod=liveGetter(info,"get_ModForPlay");
+    Ref type=mod?object_get_class(mod):0;
+    if(!type || !named(type,"Malody.Play","ModMask") || !class_is_enum(type))
+        type=class_from_name(gameImage,"Malody.Play","ModMask");
+    int result=0;
+    if(type && class_is_enum(type)){
+        UInt alignment=0;
+        int bytes=class_value_size(type,&alignment);
+        Word mask=0,flags=0;
+        if((bytes==1||bytes==2||bytes==4||bytes==8) && literal(type,"Const",bytes,&mask) && mask){
+            int recorded=0;
+            if(watching && liveNumber(score,"get_Mod",&recorded))flags=(UInt)recorded;
+            else if(!mod || type!=object_get_class(mod) || !scalar(mod,bytes,&flags))flags=0;
+            if(flags&mask)result|=16;
+        }
+    }
+    int level=-1;
+    Ref pro=liveGetter(score,"get_Pro");
+    Word enabled=0;
+    if(!watching)liveNumber(info,"get_Level",&level);
+    if(level<0 || level>4)liveNumber(score,"get_Level",&level);
+    if(level>=0 && level<=4 && pro && named(object_get_class(pro),"System","Boolean") && scalar(pro,1,&enabled))
+        result|=1+level+(enabled?5:0);
+    return result;
+}
 static Ref liveSample(JavaStrings *jni,void *env,int watching) {
     Ref player=class_from_name(gameImage,"Malody.Play","ChartPlayer");
     Ref instance=watching?replayPlayer(player):(player?findActive(player):0);
@@ -402,6 +430,59 @@ static Ref liveSample(JavaStrings *jni,void *env,int watching) {
         if(liveNumber(row,"get_Time",&time) && time>=-86400000 && time<=86400000) ms=time;
     }
     int n=liveAppend(liveAppend(liveAppend(32,rate),ms),playing?1:0);
+    int rules=liveRules(info,replay,watching);
+    if(rules)n=liveAppend(n,rules);
+    return jni->NewString(env,selectionText,n);
+}
+// Read a bounded batch of recorded hit judgements on the game thread.
+static void laneInt(int at,int value) {
+    selectionText[at]=(unsigned short)((UInt)value&65535);
+    selectionText[at+1]=(unsigned short)((UInt)value>>16);
+}
+static Ref laneBatch(JavaStrings *jni,void *env,int from) {
+    Ref player=class_from_name(gameImage,"Malody.Play","ChartPlayer");
+    Ref instance=player?findActive(player):0;
+    if(!instance) return statusString(jni,env,"!player");
+    Ref replay=liveGetter(instance,"get_ReplayFile");
+    Ref rows=liveGetter(replay,"get_Records");
+    int size=0;
+    if(!liveNumber(rows,"get_Count",&size) || size<0 || size>400000)
+        return statusString(jni,env,"!records");
+    if(from>=size) from=0;
+    int n=11,i=from,total=0;
+    selectionText[0]='K';
+    for(;i<size && i-from<64 && total<512;i++){
+        Ref row=liveItem(rows,i);
+        int count=0,index=0;
+        if(!row || !liveNumber(row,"get_Index",&index) || index!=i)
+            return statusString(jni,env,"!index");
+        Ref cells=liveGetter(row,"get_Cells");
+        if(!liveNumber(cells,"get_Count",&count) || count<0 || count>1024)
+            return statusString(jni,env,"!cells");
+        int time=0,rowStart=n,overflow=0;
+        if(!liveNumber(row,"get_Time",&time)) return statusString(jni,env,"!time");
+        for(int j=0;j<count;j++){
+            Ref cell=liveItem(cells,j);
+            if(!cell) return statusString(jni,env,"!cell");
+            Ref getter=class_get_method_from_name(object_get_class(cell),"get_HitNote",0);
+            if(!instanceGetter(getter)) return statusString(jni,env,"!hit");
+            Ref hit=readGetter(getter,cell);
+            if(!hit) continue;
+            if(n+12>4096) {n=rowStart;overflow=1;break;}
+            int lane=0,interaction=0,timing=0;
+            if(!liveNumber(hit,"get_Index",&lane) || !liveNumber(hit,"get_Result",&interaction) ||
+                    !liveNumber(hit,"get_Timing",&timing)) return statusString(jni,env,"!fields");
+            laneInt(n,index);laneInt(n+2,j);laneInt(n+4,time);
+            laneInt(n+6,lane);laneInt(n+8,interaction);laneInt(n+10,timing);
+            n+=12;
+        }
+        if(overflow) break;
+        total+=count;
+        laneInt(7,time);laneInt(9,count);
+    }
+    if(i==from && size>from) return statusString(jni,env,"!budget");
+    if(!size){laneInt(7,0);laneInt(9,0);}
+    laneInt(1,from);laneInt(3,i);laneInt(5,size);
     return jni->NewString(env,selectionText,n);
 }
 ENTRY Ref Java_app_keyscope_rhythm_UnityScene_readReplayClock(void *env,void *caller) {
@@ -409,6 +490,56 @@ ENTRY Ref Java_app_keyscope_rhythm_UnityScene_readReplayClock(void *env,void *ca
     if(ready!=1 || !env || !thread_current() || domain_get()!=currentDomain) return 0;
     if(selectionStatus!=1) selectionStatus=initSelection();
     return selectionStatus==1?liveSample(*(JavaStrings**)env,env,1):0;
+}
+// On-demand only, from UnityMain. Read an existing manager, never construct
+// one. If any part of the public query signature changes, use saved settings.
+static Ref currentKeySkin(JavaStrings *jni,void *env,int keys){
+    if(!skinQuery || ambiguousSkin || keys<1 || keys>18)return 0;
+    Ref mode=method_get_param(skinQuery,0),count=method_get_param(skinQuery,1);
+    Ref cls=mode?class_from_type(mode):0,skin=returns(skinQuery);
+    if(!named(cls,"Malody.Chart","PlayModeType") || !class_is_enum(cls) ||
+       !count || !named(class_from_type(count),"System","Int32") ||
+       !skin || !equal(class_get_namespace(skin),"Malody.Skin"))return 0;
+    Ref base=class_get_method_from_name(skin,"get_BaseDir",0);
+    if(!instanceGetter(base) || !named(returns(base),"System","String"))return 0;
+    UInt align=0;
+    int bytes=class_value_size(cls,&align);
+    Word key=0;
+    if((bytes!=1 && bytes!=2 && bytes!=4 && bytes!=8) || !literal(cls,"Key",bytes,&key))return 0;
+#ifndef SCENE_TEST
+    Ref (*parent)(Ref)=(Ref (*)(Ref))dlsym(library,"il2cpp_class_get_parent");
+    if(!parent)return 0;
+#else
+    Ref (*parent)(Ref)=class_get_parent;
+#endif
+    Ref field=0,owner=skinOwner;
+    for(int level=0;owner && level<3;level++){
+        Ref it=0,f=0;
+        while((f=class_get_fields(owner,&it))){
+            if((field_get_flags(f)&0x50)!=0x10)continue;
+            Ref type=field_get_type(f);
+            if(!type || class_from_type(type)!=skinOwner)continue;
+            if(field)return 0;
+            field=f;
+        }
+        owner=parent(owner);
+    }
+    Ref manager=field?field_get_value_object(field,0):0;
+    if(!manager || object_get_class(manager)!=skinOwner)return 0;
+    Ref args[2]={&key,&keys},ex=0;
+    Ref picked=runtime_invoke(skinQuery,manager,args,&ex);
+    if(ex || !picked || !class_is_assignable_from(skin,object_get_class(picked)))return 0;
+    Ref path=readGetter(base,picked);
+    if(!path || !named(object_get_class(path),"System","String"))return 0;
+    int length=string_length(path);
+    if(length<1 || length>4096)return 0;
+    const unsigned short *chars=string_chars(path);
+    if(!chars)return 0;
+    while(length>0 && (chars[length-1]==47 || chars[length-1]==92))length--;
+    int start=length;
+    while(start>0 && chars[start-1]!=47 && chars[start-1]!=92)start--;
+    // The caller validates this single name against game-owned directories.
+    return length>start && length-start<=255?jni->NewString(env,chars+start,length-start):0;
 }
 ENTRY Ref Java_app_keyscope_rhythm_UnityScene_readSelectedPath(void *env,void *caller,int source) {
     (void)caller;
@@ -427,6 +558,8 @@ ENTRY Ref Java_app_keyscope_rhythm_UnityScene_readSelectedPath(void *env,void *c
         if(selectionStatus==-10) error="\n!description";
         return statusString(jni,env,error);
     }
+    if(source>2000000 && source<=2000018)return currentKeySkin(jni,env,source-2000000);
+    if(source>=1000000 && source<=1400000)return laneBatch(jni,env,source-1000000);
     if(source==PLAYING) return liveSample(jni,env,0);
     if(source==ROOM) return roomSelection(jni,env);
     if(source==RESULTS || source==REPLAY) return resultKey(jni,env,source);
@@ -469,7 +602,7 @@ ENTRY Ref Java_app_keyscope_rhythm_UnityScene_readSelectedPath(void *env,void *c
 // then use its selected ModMask or the saved PanelTurbo instance, never scroll speed.
 static Ref localGetter,localType,modGetter,modType,speedGetter,turboField;
 static int rateReady,modBytes;
-static Word rush,dash,slow;
+static Word rush,dash,slow,flip;
 static int initRate(void) {
     Ref panel=class_from_name(gameImage,"Malody.Scene.Panel","PanelTurbo");
     Ref turbo=panel?returns(class_get_method_from_name(panel,"SaveToPlayInfo",0)):0;
@@ -493,6 +626,8 @@ static int initRate(void) {
     if(modBytes!=1 && modBytes!=2 && modBytes!=4 && modBytes!=8) return -1;
     if(!literal(modType,"Rush",modBytes,&rush) || !literal(modType,"Dash",modBytes,&dash) ||
        !literal(modType,"Slow",modBytes,&slow) || !rush || !dash || !slow) return -1;
+    // Optional. Missing Flip on a future build must not break speed detection.
+    if(!literal(modType,"Flip",modBytes,&flip))flip=0;
     return 1;
 }
 // A saved Turbo overrides speed mods even at 1.00x. During play use the
@@ -520,7 +655,8 @@ static int liveRate(Ref info) {
     // Preserve the older HUD fallback when the named mod enum is unavailable.
     return v&32?150:(v&16?120:(v&256?80:100));
 }
-// Positive hundredths for fixed mods, negative hundredths for Turbo. Zero is unknown.
+// Sign distinguishes Turbo. Magnitude contains hundredths (5..1000)
+// plus an optional Flip flag in bit 12. Zero is unknown.
 ENTRY int Java_app_keyscope_rhythm_UnityScene_readRate(void *env,void *caller) {
     (void)env; (void)caller;
     if(selectionStatus!=1 || !thread_current() || domain_get()!=currentDomain) return 0;
@@ -528,15 +664,16 @@ ENTRY int Java_app_keyscope_rhythm_UnityScene_readRate(void *env,void *caller) {
     if(rateReady!=1) return 0;
     Ref ex=0,info=runtime_invoke(localGetter,0,0,&ex);
     if(ex || !info || object_get_class(info)!=localType) return 0;
+    Ref mod=readGetter(modGetter,info);
+    Word flags=0;
+    int known=mod && object_get_class(mod)==modType && scalar(mod,modBytes,&flags);
+    int mirror=known && (flags&flip)?0x1000:0;
     if(hasTurbo(info)) {
         Ref boxed=readGetter(speedGetter,info);
         if(!boxed || object_get_class(boxed)!=returns(speedGetter)) return 0;
         float *p=(float*)object_unbox(boxed);
         if(!p || !(*p>=0.05f && *p<=10.0f)) return 0;
-        return -(int)(*p*100.0f+0.5f);
+        return -(mirror|(int)(*p*100.0f+0.5f));
     }
-    Ref mod=readGetter(modGetter,info);
-    Word flags=0;
-    if(!mod || object_get_class(mod)!=modType || !scalar(mod,modBytes,&flags)) return 0;
-    return fixedRate(flags);
+    return known?(mirror|fixedRate(flags)):0;
 }

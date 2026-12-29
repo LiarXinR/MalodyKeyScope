@@ -6,7 +6,7 @@ import android.content.pm.PackageManager;
 /** Select the last game that actually completed the Binder handshake. */
 final class GameHosts {
     // Compiled into the running game module. The installed App can be newer.
-    static final int BUILD=49;
+    static final int BUILD=63;
     static final String PORTABLE="app.keyscope.host.KeyScopeHost";
     static final String ROOT="me.mugzone.emiria", LAB="app.keyscope.lab", KEY="linkedGame";
     private static final byte[] LAB_CERT=digest("a00d59f23f01c9a87cc5a8373881ba6711e17e32e135b8a8b813125213cabaed");

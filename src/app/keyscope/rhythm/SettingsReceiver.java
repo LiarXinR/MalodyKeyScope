@@ -7,7 +7,7 @@ import android.os.Bundle;
 /** Only the game may send display changes and reader status. */
 public final class SettingsReceiver extends BroadcastReceiver {
     static final String APP="app.keyscope.rhythm", ACTION=APP+".READ_DISPLAY";
-    static final String[] LAYOUT={"cardX","cardY","cardScale","danX","danY","danScale"};
+    static final String[] LAYOUT={"cardX","cardY","cardScale","resultX","resultY","resultScale","menuHeight","danX","danY","danScale"};
     static void applyChanges(Context context,Bundle data) {
         if(data==null) return;
         SharedPreferences.Editor edit=prefs(context).edit();
@@ -30,6 +30,7 @@ public final class SettingsReceiver extends BroadcastReceiver {
             edit.putBoolean("candidateByModel",data.getBoolean("candidateByModel"));
             edit.putBoolean("candidateDesc",data.getBoolean("candidateDesc"));
         }
+        PreviewStyle.copy(data,edit);
         edit.apply();
     }
     static void publish(Panel panel,Bundle data) {
@@ -54,8 +55,14 @@ public final class SettingsReceiver extends BroadcastReceiver {
         return new Options(p.getString("order",null),Options.migrate(
                 p.getInt("flags",Options.DEFAULTS),p.getBoolean("splitHud",false),p.getBoolean("splitRoom",false)));
     }
+    static final String REPLAY_ROWS="replayHudRows";
+    static int replayRows(Context c){
+        SharedPreferences p=prefs(c);
+        return p.getInt(REPLAY_ROWS,p.getInt("flags",Options.DEFAULTS))&Options.HUD_CONTENT;
+    }
     static void save(Context c,Options options){
         SharedPreferences.Editor edit=prefs(c).edit();
+        if(!prefs(c).contains(REPLAY_ROWS))edit.putInt(REPLAY_ROWS,replayRows(c));
         if(read(c).slots[0]!=options.slots[0]) edit.putInt("candidateModel",options.slots[0]);
         edit.putString("order",options.order()).putInt("flags",options.flags)
             .putBoolean("splitHud",true).putBoolean("splitRoom",true).apply();
@@ -79,6 +86,8 @@ public final class SettingsReceiver extends BroadcastReceiver {
     static Bundle snapshot(Context c){
         Options options=read(c);
         Bundle out=new Bundle();
+        out.putInt("installedBuild",GameHosts.BUILD);
+        out.putInt(REPLAY_ROWS,replayRows(c));
         out.putLong("stamp",android.os.SystemClock.elapsedRealtimeNanos());
         ThemeColors overlay=Appearance.gameTheme(c);
         out.putString(ThemeColors.KEY,overlay.id);
@@ -87,13 +96,25 @@ public final class SettingsReceiver extends BroadcastReceiver {
         out.putInt(ThemeColors.HUD_CLEAR,Appearance.transparency(c,true));
         out.putString("order",options.order());
         out.putInt("flags",options.flags);
-        out.putBoolean("result",prefs(c).getBoolean("result",true));
+        SharedPreferences display=prefs(c);
+        out.putBoolean("summaryEnabled",display.getBoolean("summaryEnabled",display.getBoolean("result",true)));
+        out.putBoolean("summaryChart",display.getBoolean("summaryChart",Options.DEFAULT_CHART_PAGE));
+        for(String key:new String[]{"result","summaryNumbers","summaryBars","summaryHands"})
+            out.putBoolean(key,display.getBoolean(key,true));
         out.putInt("od",prefs(c).getInt("od",80));
         out.putBoolean("tails",prefs(c).getBoolean("tails",true));
         for(String key:LAYOUT) out.putInt(key,prefs(c).getInt(key,-1));
         out.putBoolean("candidateByModel",prefs(c).getBoolean("candidateByModel",false));
         out.putBoolean("candidateDesc",prefs(c).getBoolean("candidateDesc",false));
         out.putInt("candidateModel",prefs(c).getInt("candidateModel",options.slots[0]));
+        PreviewStyle.load(c).put(out);
+        out.putBoolean("followKeySkin",SkinUse.PREVIEW.follows(prefs(c)));
+        String[] skins=new String[19];
+        for(int k=1;k<skins.length;k++)skins[k]=KeySkin.active(c,k);
+        out.putStringArray("manualSkins",skins);
+        String[] titles=new String[skins.length];
+        for(int k=1;k<skins.length;k++)titles[k]=SkinUse.PREVIEW.preference(KeySkin.prefs(c),k);
+        out.putStringArray("previewSkinTitles",titles);
         return out;
     }
     static void request(Panel panel,int token) {

@@ -36,7 +36,7 @@ final class Sheet extends Dialog {
         boolean danger=style==2;
         LinearLayout r=new LinearLayout(getContext());r.setOrientation(LinearLayout.VERTICAL);
         r.setGravity(Gravity.CENTER_VERTICAL);r.setMinimumHeight(dp(48));r.setPadding(dp(12),dp(4),dp(12),dp(4));
-        interactive(r,danger?(theme.light?0xffffedf0:0xff402535):style==1?theme.active:style==3?0:theme.control,danger?(theme.light?0xfff5b8c4:0xff733747):style==1?theme.track:0,13);
+        interactive(r,danger?(theme.light?0xffffedf0:0xff402535):style==1?theme.active:style==3?0:theme.control,danger?(theme.light?0xfff5b8c4:0xff733747):style==1?theme.track:theme.light?theme.edge:0,13);
         TextView name=line(r,label,15,danger?theme.warning:style==1?theme.accent:style==3?theme.secondary:theme.ink);
         name.setTypeface(null,1);
         if(sub!=null&&!sub.isEmpty())line(r,sub,13,theme.secondary).setPadding(dp(3),0,dp(3),dp(6));
@@ -46,7 +46,10 @@ final class Sheet extends Dialog {
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(MATCH_PARENT,WRAP_CONTENT);lp.topMargin=dp(8);parent.addView(r,lp);
     }
     @Override public void show(){
-        super.show();
+        super.show();resize();
+    }
+    void resize(){
+        if(!isShowing())return;
         android.util.DisplayMetrics dm=getContext().getResources().getDisplayMetrics();
         int w=Math.min(dp(490),dm.widthPixels-dp(28)),h=(int)(dm.heightPixels*.87);
         frame.measure(View.MeasureSpec.makeMeasureSpec(w,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(h,View.MeasureSpec.AT_MOST));

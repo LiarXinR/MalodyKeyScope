@@ -12,6 +12,16 @@ import static app.keyscope.rhythm.Panel.fmt;
 /** App-only replay viewer. The playhead moves independently of the static score page. */
 final class ReplayScreen extends ReplayPlayback {
     private final Dialog dialog;
+    private KeySkin skin;
+    private boolean skinReady;
+    void setSkin(KeySkin next){
+        if(closed)return;
+        skin=next;skinReady=true;play.setEnabled(true);
+        sheet.invalidate();cursor.invalidate();
+    }
+    private void sprite(Canvas c,int lane,int kind,float l,float t,float r,float bottom,int color){
+        if(skin==null||!skin.draw(c,lane,kind,l,t,r,bottom))rect(c,l,t,r,bottom,color);
+    }
     private final Rejudge.Detail reference;
     private final double referenceRate;
     private final float d;
@@ -100,6 +110,7 @@ final class ReplayScreen extends ReplayPlayback {
             for(int i=0;i<controls.getChildCount();i++) controls.getChildAt(i).setPadding(dp(5),0,dp(5),0);
         }
         dialog.setContentView(root);
+        play.setEnabled(false);
         dialog.setOnDismissListener(unused->release());
     }
     void show(){
@@ -159,6 +170,11 @@ final class ReplayScreen extends ReplayPlayback {
         }
         @Override protected void onDraw(Canvas c){
             c.drawColor(Color.BLACK);
+            if(!skinReady){
+                paint.setTextAlign(Paint.Align.CENTER);paint.setTextSize(13*d);paint.setColor(0xffbbc5d1);
+                c.drawText("正在读取皮肤…",getWidth()*.5f,getHeight()*.5f,paint);
+                return;
+            }
             paint.setTextSize(11*d);paint.setTextAlign(Paint.Align.CENTER);
             for(int col=0;col<book.columns;col++) {
                 int start=book.origin()+col*book.span;
@@ -177,8 +193,11 @@ final class ReplayScreen extends ReplayPlayback {
                     Rework.Note n=notes.notes[i];
                     if(n.hold && n.h<limit && n.t>=start) {
                         float p=l+n.k*w;
-                        rect(c,p+w*.1f,y(col,n.t),p+w*.9f,y(col,n.h),0xff8e9093);
-                        if(n.t<limit) rect(c,p+d,y(col,n.t)-1.6f*d,p+w-d,y(col,n.t)+1.6f*d,0xffececec);
+                        float inset=skin==null?w*.1f:d+skin.stemInset(n.k,w-2*d,2*skin.half(n.k,w-2*d,Math.min(w*.45f,6*d)));
+                        float tail=y(col,n.t);
+                        sprite(c,n.k,SkinPack.BODY,p+inset,tail,p+w-inset,y(col,n.h),0xff8e9093);
+                        float end=skin==null?1.6f*d:skin.tailHalf(n.k,w-2*inset);
+                        if(n.t<limit&&end>0)sprite(c,n.k,SkinPack.TAIL,p+(skin==null?d:inset),tail-end,p+w-(skin==null?d:inset),tail+end,0xffececec);
                     }
                 }
                 for(int i=first;i<last;i++) {
@@ -186,7 +205,8 @@ final class ReplayScreen extends ReplayPlayback {
                     float p=l+n.k*w,at=y(col,n.h);
                     if(n.h>=start && n.h<limit) {
                         float half=Math.min(w*.12f,4*d);
-                        rect(c,p+d,at-half,p+w-d,at+half,Color.WHITE);
+                        if(skin!=null)half=skin.half(n.k,w-2*d,Math.min(w*.45f,6*d));
+                        sprite(c,n.k,n.hold?SkinPack.HEAD:SkinPack.TAP,p+d,at-half,p+w-d,at+half,Color.WHITE);
                         if(notes.grade[i]==5) rect(c,p+d,at-half,p+3*d,at+half,0xffff6464);
                     }
                     marks(c,col,start,limit,i,notes,book.rate,p+w*.1f,p+w*(reference==null?.9f:.46f),0xffffba36);
@@ -232,6 +252,7 @@ final class ReplayScreen extends ReplayPlayback {
         }
         float dx,dy;
         @Override public boolean onTouchEvent(MotionEvent e) {
+            if(!skinReady)return false;
             if(e.getActionMasked()==MotionEvent.ACTION_DOWN){dx=e.getX();dy=e.getY();}
             if(e.getActionMasked()==MotionEvent.ACTION_UP) {
                 if(Math.abs(e.getX()-dx)>45*d) {
@@ -256,6 +277,7 @@ final class ReplayScreen extends ReplayPlayback {
     private final class Cursor extends View {
         Cursor(){super(app);}
         @Override protected void onDraw(Canvas c){
+            if(!skinReady)return;
             int col=book.column();
             float at=y(col,book.position),l=x(col),r=l+track();
             rect(c,l-5*d,at-d*.8f,r+5*d,at+d*.8f,0xfffac164);

@@ -221,6 +221,39 @@ final class Replay {
     }
     // Keep the original judgement stream. During a resume countdown only
     // track the physical keys until the clock returns to the pause point.
+    // Use recorded judgement indices, already in play order even with Flip.
+    // Read the complete file so a final chord after the last HUD poll is included.
+    void visitGrades(java.util.function.BiConsumer<Integer,Integer> consumer) throws IOException {
+        visitTimedGrades((time,lane,grade)->consumer.accept(lane,grade));
+    }
+    interface TimedGrade {void hit(int time,int lane,int grade)throws IOException;}
+    void visitTimedGrades(TimedGrade consumer) throws IOException {
+        require(raw!=null,BAD);
+        Fields file=new Fields(raw,0,raw.length);
+        int rows=0;
+        while(file.next())if(file.field==9){
+            Fields row=file.child();
+            int seq=0,time=0;
+            // Field order is not guaranteed. Read the clock before visiting hits.
+            while(row.next())if(row.field==1)time=row.number();
+            row=file.child();
+            while(row.next()){
+                if(row.field==2)seq=row.number();
+                if(row.field!=3)continue;
+                Fields cell=row.child();
+                while(cell.next())if(cell.field==31){
+                    Fields hit=cell.child();
+                    int lane=0,timing=0;
+                    while(hit.next()){
+                        if(hit.field==1)lane=hit.number();
+                        if(hit.field==3)timing=hit.number();
+                    }
+                    if((timing&31)!=0)consumer.hit(time,lane,timing&31);
+                }
+            }
+            require(rows<400000&&rows++==seq,BAD);
+        }
+    }
     void decode(Chart c) throws IOException {
         actions.clear();pauses=0;malody=null;
         int[][] indices=new int[4][];

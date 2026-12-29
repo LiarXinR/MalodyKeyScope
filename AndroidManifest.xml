@@ -1,5 +1,5 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="app.keyscope.rhythm" android:versionCode="49" android:versionName="1.0.3-preview">
+    package="app.keyscope.rhythm" android:versionCode="63" android:versionName="1.0.4-preview">
     <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="35"/>
     <uses-permission android:name="moe.shizuku.manager.permission.API_V23"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>

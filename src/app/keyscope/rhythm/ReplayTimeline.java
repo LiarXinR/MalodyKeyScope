@@ -23,6 +23,16 @@ final class ReplayTimeline extends View {
     private int[] lastTail,spacing;
     private boolean scrubbing;
     private Chart chart;
+    private KeySkin skin;
+    // null is a valid result (built-in white bars), not a loading state.
+    private boolean skinReady;
+    void waitForSkin(){skinReady=false;invalidate();}
+    void setSkin(KeySkin next){
+        skin=next;skinReady=true;invalidate();
+    }
+    private void sprite(Canvas c,int key,int kind,float l,float r,float t,float b,int color){
+        if(skin==null||!skin.draw(c,key,kind,l,t,r,b))block(c,l,r,t,b,color);
+    }
     private String[] intervals;
     ReplayTimeline(Context context,IntConsumer select) {
         super(context);this.select=select;
@@ -94,6 +104,11 @@ final class ReplayTimeline extends View {
         pen.setTextAlign(Paint.Align.CENTER);
         pen.setColor(0xff101010);
         canvas.drawRoundRect(0,0,getWidth(),getHeight(),12*d,12*d,pen);
+        if(!skinReady){
+            pen.setColor(0xffbbc5d1);pen.setTextSize(13*d);
+            canvas.drawText("正在读取皮肤…",getWidth()*.5f,getHeight()*.5f,pen);
+            return;
+        }
         overview(canvas);
         float l=left(),r=right(),y=top(),z=bottom(),line=axis();
         float p=y,q=z;
@@ -187,14 +202,19 @@ final class ReplayTimeline extends View {
         Rework.Note n=a.notes[i];
         float width=lane(),c=cross(n.k),gap=width*GAP*.5f;
         float l=Math.round(c+gap),r=Math.round(c+width-gap),h=pos(n.h),t=pos(n.t);
-        if(body) {
-            block(canvas,l,r,h,t,0xff878787);
-            return;
-        }
         // Preserve the reference key proportions except when a jack would merge.
         float half=Math.max(1f,Math.min((r-l)*KEY_ASPECT,spacing[i]*Math.abs(scale())-gap*2)*.5f);
-        if(n.hold) block(canvas,l,r,t-half*.6f,t+half*.6f,WHITE);
-        block(canvas,l,r,Math.round(h-half),Math.round(h+half),WHITE);
+        if(skin!=null)half=skin.half(n.k,r-l,Math.max(1,Math.min((r-l)*.5f,spacing[i]*Math.abs(scale())*.47f)));
+        float inset=skin==null||!n.hold?0:skin.stemInset(n.k,r-l,half*2);
+        if(body) {
+            sprite(canvas,n.k,SkinPack.BODY,l+inset,r-inset,t,h,0xff878787);
+            return;
+        }
+        if(n.hold){
+            float end=skin==null?half*.6f:skin.tailHalf(n.k,r-l-inset*2);
+            if(end>0)sprite(canvas,n.k,SkinPack.TAIL,l+inset,r-inset,t-end,t+end,WHITE);
+        }
+        sprite(canvas,n.k,n.hold?SkinPack.HEAD:SkinPack.TAP,l,r,Math.round(h-half),Math.round(h+half),WHITE);
     }
     private void markers(Canvas canvas,int i) {
         float c=cross(a.notes[i].k),w=lane();
@@ -231,7 +251,7 @@ final class ReplayTimeline extends View {
         }
     }
     @Override public boolean onTouchEvent(MotionEvent event) {
-        if(a==null || lane()<=0) return false;
+        if(!skinReady || a==null || lane()<=0) return false;
         int action=event.getActionMasked();
         if(action==MotionEvent.ACTION_DOWN) {
             scrubbing=event.getY()<=39*d;

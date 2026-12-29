@@ -16,9 +16,40 @@ final class UnityScene {
     private static native int readRate();
     private static native String readReplay(int source);
     private static native String readReplayClock();
+    private LaneAcc lanes=new LaneAcc();
+    private String laneHash="";
     private volatile long nextSelection;
     private volatile int resultTries;
     void refreshResult(){resultTries=0;}
+    // Reuse the selection channel so existing portable hosts need no update.
+    // No periodic Unity calls: one request on entry or when a preview opens.
+    void skinFolder(int keys,java.util.function.Consumer<String> done){
+        if(disabled||dispatch==null||panel.closed||keys<1||keys>18||panel.state.playing()){
+            done.accept(null);return;
+        }
+        int token=generation;
+        java.util.concurrent.atomic.AtomicBoolean delivered=new java.util.concurrent.atomic.AtomicBoolean();
+        Runnable timeout=()->{if(delivered.compareAndSet(false,true))done.accept(null);};
+        // Use an independent handler so pause() cannot cancel a pipe response.
+        Handler response=new Handler(Looper.getMainLooper());
+        response.postDelayed(timeout,400);
+        try{
+            dispatch.post(()->{
+                if(delivered.get()||token!=generation)return;
+                String name=null;
+                try{
+                    int code=2000000+keys;
+                    name=portable?HostScene.readSelectedPath(code):readSelectedPath(code);
+                }catch(RuntimeException|LinkageError unavailable){ /* saved configuration */ }
+                String folder=name;
+                response.post(()->{
+                    if(!delivered.compareAndSet(false,true))return;
+                    response.removeCallbacks(timeout);
+                    done.accept(token==generation?folder:null);
+                });
+            });
+        }catch(Exception|LinkageError unavailable){timeout.run();}
+    }
     private volatile int previousCapture;
     void recheck() {
         nextSelection=0;
@@ -146,14 +177,31 @@ final class UnityScene {
                         ui.post(()->accept(token,result));
                         boolean changed=previousCapture!=result;
                         if(changed) {previousCapture=result;resultTries=0;}
+                        if(changed||result!=2||!panel.showHud(result)||!panel.laneAcc()){
+                            if(!laneHash.isEmpty()){lanes.reset();laneHash="";}
+                        }
                         if(panel.showHud(result)){
                             try {
                                 String packet=portable?(result==6?HostScene.readReplayClock():HostScene.readSelectedPath(2)):
                                     (result==6?readReplayClock():readSelectedPath(2));
                                 ui.post(()->{if(token==generation && previous==result) panel.hud.sample(packet);});
+                                int keys=panel.hud.liveKeys();
+                                if(result==2&&panel.laneAcc()&&LaneAcc.supported(keys)){
+                                    LaneAcc.Stats current=null;
+                                    if(lanes.keys()!=keys)lanes=new LaneAcc(keys);
+                                    if(packet!=null&&packet.length()>32&&packet.charAt(32)==','){
+                                        String hash=packet.substring(0,32);
+                                        if(!hash.equals(laneHash)){lanes.reset();laneHash=hash;}
+                                        int offset=1000000+lanes.start();
+                                        String batch=portable?HostScene.readSelectedPath(offset):readSelectedPath(offset);
+                                        if(lanes.accept(batch))current=lanes.stats(panel.laneOptions().middle());
+                                    }
+                                    LaneAcc.Stats values=current;
+                                    ui.post(()->{if(token==generation&&previous==2)panel.hud.accuracy(values);});
+                                }
                             } catch(LinkageError | RuntimeException ignored) {}
                         }
-                        if((result==3 || result==6) && panel.history.enabled()) {
+                        if((result==3&&panel.history.enabled()) || (result==6&&panel.history.needsPlayback())) {
                             if(resultTries++<18) {
                                 String key=portable?HostScene.readSelectedPath(result):readSelectedPath(result);
                                 if(key!=null && key.length()==54) {

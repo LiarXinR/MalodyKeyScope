@@ -49,9 +49,8 @@ final class LiveSections {
             String label=rc+(lnText.isEmpty()?"":(rc.isEmpty()?"":" / ")+lnText);
             rank=vibro?"VIBRO":label.isEmpty()?"暂无段位":label;
             rcLine=vibro?"VIBRO":String.format(Locale.ROOT,"RC %.2f★   %s",star,rc.isEmpty()?"暂无段位":rc);
-            String tier=lnText.startsWith("LN ")?lnText.substring(3):lnText;
             lnLine=vibro || lnText.isEmpty()?"":ln>0?
-                    String.format(Locale.ROOT,"LN %.2f★   %s",ln,tier):"LN —";
+                    String.format(Locale.ROOT,"LN %.2f★   %s",ln,lnText):"LN —";
         }
         String summary(){return vibro?"VIBRO":stars(star,ln)+"   ·   "+rank;}
     }

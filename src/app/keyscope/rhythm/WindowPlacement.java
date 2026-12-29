@@ -4,11 +4,20 @@ import android.os.Bundle;
 import android.view.*;
 import android.widget.*;
 
-/** Two independent positions, expressed as fractions of the usable viewport. */
+/** Independent positions, expressed as fractions of the usable viewport. */
 final class WindowPlacement {
     private final Panel p;
     private final View window;
-    private final String key;
+    private String key;
+    private final Bundle profiles=new Bundle();
+    void result(boolean result){
+        String next=result?"result":"card";
+        if(next.equals(key))return;
+        capture(profiles);
+        key=next;
+        restore(profiles);
+        fit(width,height);
+    }
     private final float min,max;
     private float x,y,scale=1;
     private float base=1;
@@ -26,6 +35,11 @@ final class WindowPlacement {
     }
     private float bound(float v){return Math.max(0,Math.min(1,v));}
     void restore(Bundle b) {
+        if(!key.equals("dan") && b!=profiles){
+            for(String name:SettingsReceiver.LAYOUT)
+                if((name.startsWith("card")||name.startsWith("result")) && b.getInt(name,-1)>=0)
+                    profiles.putInt(name,b.getInt(name));
+        }
         int left=b.getInt(key+"X",-1),top=b.getInt(key+"Y",-1),size=b.getInt(key+"Scale",-1);
         float oldX=x,oldY=y,oldScale=scale;
         if(left>=0) x=bound(left/1000f);
@@ -80,10 +94,13 @@ final class WindowPlacement {
         lp.leftMargin=minX+Math.round(x*rangeX);lp.topMargin=minY+Math.round(y*rangeY);
         window.setLayoutParams(lp);p.root.invalidate();
     }
-    private void save(){
-        Bundle data=new Bundle();
+    private void capture(Bundle data){
         data.putInt(key+"X",Math.round(x*1000));data.putInt(key+"Y",Math.round(y*1000));
         data.putInt(key+"Scale",Math.round(scale*100));
+    }
+    private void save(){
+        Bundle data=new Bundle();
+        capture(data);
         if(p.game) SettingsReceiver.publish(p,data);
         else SettingsReceiver.applyChanges(p.a,data);
     }
