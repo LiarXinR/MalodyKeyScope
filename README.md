@@ -107,6 +107,8 @@
 
 [备份与恢复](NO_ROOT.md#备份游戏数据) · [本地构建](BUILD.md)
 
-## 开源许可
+## 许可与致谢
 
-本项目新增代码由 LiarXinR 以 [MIT 许可证](LICENSE) 发布。引用或改编的第三方代码、模型和资源沿用各自的许可，详见[第三方声明](assets/THIRD_PARTY_NOTICES.txt)。
+Android 新增代码采用 [MIT 许可](LICENSE)，署名 LiarXinR。移植和第三方内容保留各自的版权及许可。
+
+感谢 [Malody Insight 贡献者](assets/LICENSE-Insight.txt)、[ManiaMapAnalyser](https://github.com/LeoBlackMT/osumania_map_analyser)、[osu!mania Toolkit](https://github.com/LeoBlackMT/nonebot-plugin-osumania-toolkit)、[ManiaLiveDan](https://github.com/M1ra1Fx/ManiaLiveDan)、[Companella](https://github.com/leyna64/companella)、[Etterna](https://github.com/etternagame/etterna)、[QuickJS](https://bellard.org/quickjs/) 及各算法作者。详见[第三方来源和许可](assets/THIRD_PARTY_NOTICES.txt)。
