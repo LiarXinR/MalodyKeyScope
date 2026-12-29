@@ -2,6 +2,8 @@
 
 [人工维护](README.md) · [免 Root 安装与迁移图解](NO_ROOT_INSTALL.md) · [返回首页](../../README.md)
 
+## 以下内容暂由AI生成，已由人工核实，后续会进行人工维护
+
 ## 安装与更新
 
 ### 只想看本地谱面，需要 Root 或 Shizuku 吗？
